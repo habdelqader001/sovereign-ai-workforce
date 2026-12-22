@@ -21,7 +21,7 @@
     { m: "models", view: "benchmarks", nav: "benchmarks", title: "Benchmarks & routing", text: "Measured results, and how they decide which model gets a task." },
     { m: "system", view: "health", nav: "health", title: "Spark health", text: "Memory, GPU and disk, and loading or unloading the model." },
     { m: "system", view: "tailscale", nav: "tailscale", title: "Tailscale", text: "Reach this Spark from anywhere on your private network.", when: function () { return tsShown(); } },
-    { m: "system", view: "sysadmin", nav: "sysadmin", title: "AI System Assistant", text: "Ask the production model to check or fix this Spark. Each change asks you in the conversation." },
+    { m: "system", view: "sysadmin", nav: "sysadmin", title: "AI System Assistant", text: "Ask the production model to check or fix this Spark. Each change asks you in the conversation. With the screen turned on it can use programs too." },
     { m: "system", view: "health", target: "#btn-user", side: "bottom", title: "Preferences", text: "Appearance, switching Spark, restarting it and Software updates." },
     { m: "system", view: "health", target: "#btn-help", side: "bottom", title: "Help", text: "This tour, a tour of the page you are on, and the keyboard shortcuts." }
   ];

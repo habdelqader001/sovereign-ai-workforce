@@ -27,6 +27,7 @@ from ..cookbooks.sanitizer import scan_untrusted
 from ..ingest import index as doc_index
 from ..ingest import tables as doc_tables
 from ..ingest.store import DocumentSet, NoSuchDocument
+from ..desktop.session import NAMES as DESKTOP_TOOLS, TOOL_SPECS as DESKTOP_SPECS
 from ..schemas import ToolSpec
 from . import safefiles
 from .runner import SandboxRunner
@@ -126,6 +127,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {
         parameters={"type": "object", "additionalProperties": False, "required": ["url"],
                     "properties": {"url": {"type": "string", "pattern": r"^https://[^\s]+$", "maxLength": 500}}}),
 }
+TOOL_SPECS |= DESKTOP_SPECS
 
 
 class ToolDenied(Exception):
@@ -163,12 +165,18 @@ class ToolRunner:
         self.viewer: Any = None             # set by the job when it has a way to read pictures (asaw.ingest.vision.Viewer)
         self._tables: dict[str, list[doc_tables.Table]] = {}
         self.memory: Any = None             # set by the job when it was started with memory on (asaw.agent_memory.session)
+        self.desktop: Any = None            # set by the job when it may use a desktop (asaw.desktop.session.Session)
         self.actor = "agent"                # the role whose call is being run, for the tools that record who acted
 
     def execute(self, name: str, args: dict[str, Any], actor: str | None = None) -> dict[str, Any]:
         started = time.monotonic()
         self.actor = actor or "agent"
         try:
+            if name in DESKTOP_TOOLS:
+                if self.desktop is None:
+                    raise ToolDenied("this run was not given a desktop")
+                output, meta, picture = self.desktop.run(name, args)
+                return {"ok": not output.startswith("NOT DONE"), "output": output, "meta": meta | {"duration_s": round(time.monotonic() - started, 2)}, "picture": picture}
             handler = getattr(self, f"_tool_{name}", None)
             if handler is None:
                 raise ToolDenied(f"unknown tool '{name}'")

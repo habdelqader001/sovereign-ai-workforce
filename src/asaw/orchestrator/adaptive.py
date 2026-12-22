@@ -55,6 +55,7 @@ class Signals:
     thorough: list[str] = field(default_factory=list)
     risk_words: list[str] = field(default_factory=list)
     readable_words: bool = True
+    desktop: bool = False                 # the run works on a desktop (computer use)
     documents: int = 0
     chars: int = 0
     tables: int = 0                       # documents whose content is a table
@@ -192,6 +193,9 @@ def choose(requested: str, s: Signals, rounds: int | None = None, demand: dict[s
         why.append("Correction rounds were asked for, and they need a second agent's check.")
     elif s.complexity >= 6 or (s.risk == "high" and s.complexity >= 3):
         path = "deep"
+    elif s.desktop:
+        path = "standard"
+        why.append("It works on a desktop, where a mistake is something done and not only something said.")
     elif s.complexity <= 2 and s.risk == "low" and s.lookup and s.readable_words and not s.judgement and not s.writing and len(s.analysis) <= 0:
         path = "fast"
         why.append("One question that tools can answer directly." if s.asks == 1 else f"{s.asks} short questions that tools can answer directly.")

@@ -156,6 +156,19 @@ sandbox:
   timeout_s: 60
   tmpfs_mb: 64
 
+desktop:                     # computer use: a throwaway desktop for a run that needs programs or web pages (src/asaw/desktop)
+  enabled: false             # false: no run gets a desktop, whatever it asks for
+  image: asaw-desktop:1    # built from src/asaw/desktop/image
+  size: 1280x800
+  cpus: 4
+  memory_mb: 4096
+  pids: 1024
+  max_steps: 40              # steps of the agent that works on a desktop
+  pictures: asked            # asked: a picture goes to the model when it asks for one or nothing on the screen has a name; always; never
+  pictures_kept: 2           # pictures that stay in front of the model
+  decision_wait_s: 900       # how long a step waits for a person before the answer is no
+  internal_sites: {}         # web applications of your own network a run may be given: name: address:port
+
 web_research:
   enabled: false             # separately permissioned; off by default
   allowed_domains: []

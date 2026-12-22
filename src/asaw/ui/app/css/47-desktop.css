@@ -1,0 +1,43 @@
+/* the desktop of a run: a line in the composer, the screen beside the graph, the one question */
+.wsc-desk { display: flex; align-items: center; gap: var(--sp-2); margin: 0.625rem 0.75rem 0; padding: 0.125rem 0.125rem 0.125rem 0.625rem; border: 1px solid var(--line-2); border-radius: var(--r-2); color: var(--text-2); font-size: var(--fs-sm); }
+.wsc-desk[hidden] { display: none; }
+.wsc-desk input { flex: 1 1 auto; min-width: 0; height: 1.75rem; padding: 0 var(--sp-2); border: 0; outline: none; background: transparent; color: var(--text); font-size: var(--fs-sm); }
+.wsc-desk:focus-within { border-color: var(--accent-line); }
+.iconbtn.on { background: var(--accent-soft); color: var(--accent); }
+.flip svg { transform: rotate(180deg); }
+.desk { display: flex; flex: none; flex-direction: column; margin: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-3); background: var(--surface-2); }
+.desk-pic { display: block; flex: none; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: contain; background: var(--bg); }
+.desk-pic.none { display: flex; align-items: center; justify-content: center; }
+.desk-cap { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; padding: 0.375rem; border-top: 1px solid var(--line-2); color: var(--text); font-size: var(--fs-sm); }
+.desk-steps { margin: 0; padding: 0; list-style: none; }
+.desk-steps .rowbtn { display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; padding: 0.375rem var(--sp-2); border-radius: var(--r-2); font-size: var(--fs-sm); text-align: left; }
+.desk-steps .on .rowbtn { background: var(--sel); }
+.ws-dock { flex-direction: column; align-items: center; }
+.ws-dock > .wsc { flex: none; width: 100%; max-width: 50rem; }
+.ws-ask { width: 100%; max-width: 50rem; pointer-events: auto; }
+.ws-ask:empty { display: none; }
+.desk-ask { flex-direction: row; align-items: flex-start; margin-bottom: var(--sp-2); box-shadow: var(--shadow-pop); }
+.desk-now { position: relative; flex: none; width: 15rem; }
+.desk-mark { position: absolute; width: 1.25rem; height: 1.25rem; margin: -0.625rem 0 0 -0.625rem; border: 2px solid var(--warn); border-radius: 50%; box-shadow: 0 0 0 2px var(--bg); }
+.desk-near { overflow-wrap: anywhere; }
+.desk-now > .desk-pic { border: 1px solid var(--line-2); border-radius: var(--r-2); }
+.desk-ask-body { display: flex; flex: 1 1 auto; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+.desk-ask-body > p { margin: 0; }
+@media (max-width: 40rem) { .ws-dock { flex-direction: column; align-items: center; }
+.ws-dock > .wsc { flex: none; width: 100%; max-width: 50rem; }
+.ws-ask { width: 100%; max-width: 50rem; pointer-events: auto; }
+.ws-ask:empty { display: none; }
+.desk-ask { flex-direction: column; } .desk-now { width: 100%; } }
+.desk-ok, .desk-no { flex: none; align-self: center; }
+.desk-ok { color: var(--ok); }
+.desk-no { color: var(--warn); }
+.desk-s { flex: none; white-space: nowrap; }
+
+/* the Spark's screen in the AI System Assistant */
+.sc-pill-host:empty { display: none; }
+.sc-pill.on { border-color: var(--accent-line); color: var(--accent); }
+.sc-pill.full { border-color: color-mix(in srgb, var(--warn) 50%, var(--line-2)); color: var(--warn); }
+.sc-sign { margin-bottom: var(--sp-1); background: var(--accent-soft); }
+.sc-sign > .ic { color: var(--accent); }
+.sc-thumb { display: block; width: 100%; max-width: 24rem; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-2); background: none; cursor: zoom-in; }
+.sa-thread .desk-ask { margin-bottom: 0; box-shadow: none; }

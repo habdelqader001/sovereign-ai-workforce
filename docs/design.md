@@ -123,6 +123,7 @@ What a person comes to do, where it starts, and what they meet there. A new jour
 | Find your way | Sidebar, search, Help | Welcome, guided tour, page tours |
 | Start a run | New run | Objective first, hints in tooltips |
 | Ask, and choose how much work it gets | Agent workspace | A bar below the graph with a mode pill; the result opens from the Outcome node; Auto explains its choice on the run |
+| Let a run use programs and web pages | The desktop button of the composer | One line for the sites it may open; the screen is a tab of the agent's step; one inline question, with the picture, where the run is watched |
 | Watch and inspect a run | Agent workspace, Runs | Marks, one figures row, closed details |
 | Decide an approval | Approvals | Evidence, two buttons, one dialog |
 | Keep agent notes | Agent memory | Filter with counts, menu per note |
@@ -133,6 +134,7 @@ What a person comes to do, where it starts, and what they meet there. A new jour
 | See the Spark's state | Spark health | Figures, checks, closed details |
 | Reach the Spark remotely | Tailscale | State first, details closed |
 | Ask the Spark's model to check or fix the Spark | AI System Assistant | Conversation with folded work, one inline decision, a visible permission for the session |
+| Let it use the Spark's programs | The Screen button of its composer | Three choices, one dialog for full control; a line with Watch and Stop while it is in use |
 | Remove runs | Runs & traces, Agent workspace | A bin per row, Select for several, one confirmation, a record of deletions |
 | Update, roll back, check versions | Software updates | One dialog, one action |
 | Restart the Spark | Gear menu | Three short lines |

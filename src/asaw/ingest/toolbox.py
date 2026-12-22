@@ -266,13 +266,13 @@ def run(command: str, request: dict[str, Any] | None, in_dir: Path | None, out_d
     return {"lines": lines, "code": child.returncode, "stderr": stderr, "mode": mode}
 
 
-def leftover_containers() -> list[str]:
-    """Parser containers of this deployment that are still there (after an API restart in the middle of a job).
+def leftover_containers(kind: str = "asaw.ingest") -> list[str]:
+    """Parser containers (or, as `kind` "asaw.desktop", desktops) of this deployment that are still there (after an API restart in the middle of a job).
     They are stopped. Another copy of the system on the same machine has its own and keeps them."""
     if not shutil.which("docker"):
         return []
     try:                                                             # a Docker that does not answer must not hold up the API's start
-        found = subprocess.run(["docker", "ps", "-q", "--filter", "label=asaw.ingest=true", "--filter", "label=" + _home_label()],
+        found = subprocess.run(["docker", "ps", "-q", "--filter", f"label={kind}=true", "--filter", "label=" + _home_label()],
                                capture_output=True, text=True, timeout=20)
         ids = found.stdout.split() if found.returncode == 0 else []
         if ids:

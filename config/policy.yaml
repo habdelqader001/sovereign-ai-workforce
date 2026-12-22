@@ -32,6 +32,9 @@ roles:
   reader: >
     You are the document-reading agent. You are shown one page or picture at a time and report
     exactly what it shows: its text, its tables, and in a few words anything that is not text.
+  desktop: >
+    You are the agent that works on a computer desktop. You use programs and web pages the way a careful person
+    does: look, take one step, look at what it did. You use the desktop only for what no other tool does.
   memory_keeper: >
     You are the memory-keeping agent. When a run has finished and passed its checks, you save a small
     number of short notes that will help future runs: durable facts with the document they come from,
@@ -52,12 +55,16 @@ tool_permissions:
   executor: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python, write_artifact, recall_memory]
   verifier: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python]
   writer: [write_artifact]
+  # The desktop is offered only in a run that was started with computer use on. What is asked about on a web site is
+  # decided by asaw/desktop/rules.py. This role has no run_python: what is on a screen cannot reach a program that runs code.
+  desktop: [open_app, open_page, see_screen, click, type_text, choose, press_keys, scroll, save_file, list_documents, describe_document, read_document, search_documents, query_table]
   reader: []
   memory_keeper: [recall_memory, remember]
   assistant: []
   # The system assistant's one tool. What it may run is decided by asaw/sysadmin/commands.py, and every
   # change waits for the operator (approver confirmation on the dashboard).
   sysadmin: [run_command]
+  # In a conversation where the operator turned the screen on it also has the tools of asaw/desktop/control.py, whose rules decide the same way.
 
 # How light a run may be. A run is started with an execution mode (auto, fast, standard or deep) that decides how much
 # planning, thinking and AI checking it gets. These two lines stand above that choice, whoever makes it. Tool
@@ -72,6 +79,8 @@ execution:
 system_assistant:
   session_permission: true           # false: every change is asked about, one by one
   session_minutes: 60                # such a permission ends by itself after this long (at most 480)
+  screen: true                       # may the operator let it use the Spark's own screen (off in every conversation until turned on)
+  full_control: true                 # may an approver let it work there without asking, for session_minutes; serious steps are asked about all the same
 
 # Actions that always need a human decision. A summary for the reader: the code enforces them (the model registry, the
 # approver token, the network and sandbox rules), so shortening this list does not lift any of them.
@@ -81,6 +90,7 @@ approval_required:
   - approve_profile
   - download_over_threshold
   - enable_web_research
+  - desktop_site_action
   - external_message
   - trust_remote_code
   - community_container

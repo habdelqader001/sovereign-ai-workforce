@@ -343,10 +343,12 @@ class ConfirmationTests(unittest.TestCase):
 
     def test_only_the_approver_requests_of_the_api_take_a_confirmation(self):
         for path in ("/api/models/stage", "/api/models/approve", "/api/models/activate", "/api/models/reject", "/api/rollback", "/api/approvals/12/decide",
-                     "/api/assistant/commands/a0123456789ab/run", "/api/jobs/job-20261222-101010-abc123/delete"):
+                     "/api/assistant/commands/a0123456789ab/run", "/api/jobs/job-20261222-101010-abc123/delete", "/api/jobs/job-20261222-101010-abc123/desktop/allow",
+                     "/api/assistant/conversations/c0123456789ab/full-control", "/api/assistant/screen/setup"):
             self.assertTrue(core.is_approver_route(path), path)
         for path in ("/api/models/check", "/api/jobs", "/api/approvals", "/api/approvals/12/decide/", "/api//rollback", "/api/models/activate/../x", "/api/approvals/x/decide",
-                     "/api/assistant/commands/a0123456789ab/decline", "/api/assistant/messages", "/api/assistant/commands/a0123456789ab/run/x", "/api/jobs/job-20261222-101010-abc123", "/api/jobs/x/delete", "/api/deleted-jobs"):
+                     "/api/assistant/commands/a0123456789ab/decline", "/api/assistant/messages", "/api/assistant/commands/a0123456789ab/run/x", "/api/jobs/job-20261222-101010-abc123", "/api/jobs/x/delete", "/api/deleted-jobs", "/api/jobs/job-20261222-101010-abc123/desktop/refuse", "/api/jobs/job-20261222-101010-abc123/desktop",
+                     "/api/assistant/conversations/c0123456789ab/screen", "/api/assistant/conversations"):
             self.assertFalse(core.is_approver_route(path), path)
         self.assertIsNone(self.gw.issue_ticket("s", "POST", "/api/jobs", b"{}"))
         self.assertIsNone(self.gw.issue_ticket("s", "GET", "/api/rollback", b""))

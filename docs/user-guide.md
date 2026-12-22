@@ -118,6 +118,21 @@ pages, also offers a "hold for review" option, a folder on the Spark and the bui
   Figures, conclusions and what a written file says are not checked. The invoice-review example is
   the workflow with full verification.
 
+## Computer use
+
+A preview. It is off until `desktop.enabled` is set in `config/settings.yaml` and the desktop's image is built with `src/asaw/desktop/image/build.sh`.
+
+The screen button in the request bar gives a run a desktop of its own: a text editor, a spreadsheet, a writer and a browser. Name the web
+sites it may open, or leave the line empty and it reaches none. The programs work on copies of your documents; a file you want
+to keep is saved as a result of the run.
+
+While it works, open the **Desktop agent** step and its **Screen** tab to see the screen after each step. When a step would send or
+change something on a site, the run stops and asks above the request bar, with a picture of the screen: **Allow once**, **Allow on this
+site** for the rest of the run, or **Deny**. Passwords are never filled in.
+
+For figures in a spreadsheet or facts in a document no desktop is needed; the other tools are faster and exact. More in
+[Computer use](computer-use.md).
+
 ## Self-correction and the agent memory
 
 Two things a run with your own objective can be started with, in the New run dialog. The agent memory is
@@ -245,6 +260,36 @@ who decided and how it ended; the page shows it under **Command log**. Conversat
 can be searched, taken up again after a restart, and deleted; the log stays. One conversation works at a
 time, at most 16 model steps per message, a read-only check at most a minute and a change at most an
 hour. Treat allowing a command as running it yourself: read it first.
+
+### The Spark's screen
+
+The **Screen** button beside the message lets the assistant use the programs of the Spark, for what has no command. It is off in every
+conversation until you turn it on.
+
+| | What it does |
+| --- | --- |
+| **Ask me** | Looks and moves around freely. Each step that changes something waits for you, with a picture of the screen |
+| **Full control** | An approver's decision, for 60 minutes. It works on the screen and runs commands without asking |
+
+Some things do not depend on the level:
+
+- **Asked about every time:** deleting, sending or paying, stopping, signing out or switching off, giving a program access.
+- **Yours to type:** passwords. The assistant asks, you type it on the dashboard, and it goes into the field without the model seeing it.
+- **Never done:** using this dashboard, keyrings and password managers, files with keys, and commands that are never run.
+
+With full control the name on a button is all that tells a serious step from a harmless one. Most programs name their buttons well; one that does
+not can lead to a step you would have wanted to be asked about. Give it when you can live with that, and use **Ask me** otherwise.
+
+You need not log in at the Spark for it, and it cannot log in there for you.
+
+While the screen is in use a line above the message says so. **Watch** shows it live and every step before; **Stop** takes it away at once.
+
+If somebody is logged in to an X11 desktop with the app's account, and it is not locked, the assistant uses that screen and the same pointer. Otherwise
+it gets a screen of its own in the Spark's memory, so it works on a Spark without a monitor. That one closes with everything on it when you turn it off or
+after half an hour without use. It has no graphics card behind it: 3D programs such as Isaac Sim need a person's desktop.
+
+The first time, the button offers to set it up. That takes a few minutes, about 500 MB of downloads and 2.7 GB of disk.
+`system_assistant.screen` and `system_assistant.full_control` in `config/policy.yaml` switch either off for everyone.
 
 ## What is read of a document
 

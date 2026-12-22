@@ -72,6 +72,11 @@ def test_what_the_page_says_about_versions():
     working = {"version": "0.5.3", "working_copy": True, "behind": False}
     s = _status({"releases": releases("0.5.2", {"version": None, "build": "x", "declared": "0.5.3"}, working), "update": {"possible": True, "available": True, "changes": 7}})
     assert (s["state"], s["target"], s["sync"]) == ("dev", None, {"changes": 7, "standard": False})
+    # ... also when the Spark has exactly the published version: what is worked on here has to get there somehow
+    s = _status({"releases": releases("0.5.3", {"version": "0.5.3", "build": "a", "declared": "0.5.3"}, working), "update": {"possible": True, "available": True, "changes": 7}})
+    assert (s["target"], s["sync"]) == (None, {"changes": 7, "standard": False})
+    s = _status({"releases": releases("0.5.3", {"version": "0.5.3", "build": "a", "declared": "0.5.3"}, published), "update": {"possible": True, "available": True, "changes": 7}})
+    assert s["sync"] is None
     # no published version exists at all: this computer's copy is the update
     s = _status({"releases": releases(None, {"version": None, "build": "x", "declared": "0.5.3"}, published), "update": {"possible": True, "available": True, "changes": 3}})
     assert (s["state"], s["sync"]["standard"]) == ("available", True)

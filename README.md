@@ -13,7 +13,7 @@
 
 </div>
 
-![The agent workspace: a finished run as a graph, with its answer and checks beside it](docs/images/workspace.jpg)
+![The agent workspace with a finished run as a graph, and in front of it the AI System Assistant asking before it moves a file to the trash](docs/images/hero.png)
 
 Ask a question or hand over a task, with your documents. Agents plan the work, compute with real tools, check the
 result and answer with their sources. Your files, your questions and the AI model never leave the Spark.
@@ -28,6 +28,7 @@ result and answer with their sources. Your files, your questions and the AI mode
 | **Shows its work** | Every run is a graph you can open: each step, tool, check, source and file. |
 | **Keeps you in charge** | Models go into production only with a person's approval. Every decision and tool call is recorded. |
 | **Looks after the Spark** | Ask the AI System Assistant to find a problem or install something. Each change asks you first. |
+| **Uses the Spark's programs** | Turn on the assistant's screen and it works in real windows, even on a Spark without a monitor. You watch, allow and stop it. |
 
 ## What you need
 
@@ -64,7 +65,7 @@ contract. For the Spark itself, open **AI System Assistant** and ask *"Check sys
 
 <details><summary>See the AI System Assistant</summary>
 
-![The AI System Assistant explains why memory is in use](docs/images/assistant.jpg)
+![The AI System Assistant works in the Files program on the Spark's screen and asks before it moves a file to the trash](docs/images/assistant.jpg)
 
 </details>
 
@@ -82,7 +83,7 @@ Both pictures show invented data. More in the [user guide](docs/user-guide.md).
 
 ## Versions
 
-The current version is **1.0.0**. Versions follow [semantic versioning](https://semver.org), and each one is listed under
+The current version is **1.1.0**. Versions follow [semantic versioning](https://semver.org), and each one is listed under
 [Releases](https://github.com/habdelqader001/sovereign-ai-workforce/releases) and in [What changed](CHANGELOG.md).
 
 The Mac app keeps itself up to date. The Spark is updated from **Software updates…** in the gear menu, when you choose to,

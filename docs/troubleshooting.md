@@ -31,4 +31,8 @@
 | Reading the documents of a run takes long | Each PDF, Office file, picture and archive is read in a container of its own (`ingest.workers` at a time); a page without text is read by the model in 5 to 8 s. The second run on the same files reuses what was read. Limits are under `ingest` in `config/settings.yaml`. |
 | Model container is up but never becomes healthy | Check `scripts/doctor.sh`: the API socket must belong to your account (mode 600) in `var/run` (mode 700). `scripts/stop.sh --model && scripts/start.sh --model` recreates both. |
 | `ssh my-spark` cannot resolve `spark-….local` on another network | Find the Spark's address (`arp -an`) and connect with `ssh -o HostName=<address> -o HostKeyAlias=<the .local name> my-spark`; the stored host key still has to match. |
+| The assistant's screen is black | On its own screen no program is open yet: that is how it starts. Ask for a program ("Open Settings on the screen"). It does not show what a monitor at the Spark shows. |
+| The assistant uses its own screen although somebody is logged in at the Spark | It joins only an X11 desktop of the account the app runs under, and only while it is not locked. At the login screen, choose the session **Ubuntu on Xorg**. |
+| A 3D program does not start on the assistant's screen | Its own screen has no graphics card behind it. Log in at the Spark and let the assistant use that desktop. |
+| "The screen could not be set up" | The message gives the last line of the build. It needs the internet, Docker and about 3 GB of disk; choose **Screen** again to repeat it. |
 | Memory pressure although within capacity | Unified-memory buffer cache; NVIDIA's note: `sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'` (needs sudo, operator's call). |

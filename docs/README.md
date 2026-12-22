@@ -14,6 +14,7 @@
 | | |
 | --- | --- |
 | [Architecture](architecture.md) | Modules, storage, API |
+| [Computer use](computer-use.md) | A desktop for a run: how it works, what protects it, what was measured |
 | [Models](models.md) | From discovery to production, prompt profiles, memory, evaluation |
 | [Connecting](connecting.md) | The gateway on your computer, sign-in, restart, Tailscale |
 | [Security](security.md) | What protects what, and what does not |

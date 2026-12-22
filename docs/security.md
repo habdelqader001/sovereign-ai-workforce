@@ -153,6 +153,11 @@ What protects what, and what does not. To report a weakness, see [Reporting](#re
 - **AI System Assistant.** It is the one agent that works outside a workspace. What it may run by itself, what asks and
   what never runs is decided by rules in `src/asaw/sysadmin/commands.py`, not by the model; see
   [the user guide](user-guide.md#ai-system-assistant). Its log is only ever appended to.
+  With its **screen** turned on it can also use the Spark's programs. A click can only be judged by the name of what is clicked, which is weaker than a rule for a command, so
+  full control means trusting the model with the account the app runs under. See [Computer use](computer-use.md#the-screen-of-the-spark).
+
+- **Computer use** (off by default). A run's desktop is a container with no network interface, and each step that could send or change something on a
+  web site waits for an approver. What it rests on and what it does not protect against: [Computer use](computer-use.md#safety).
 
 ## Reporting
 

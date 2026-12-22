@@ -479,3 +479,14 @@ def classify(line: str, home: str = "~") -> Verdict:
     verdict.routine = not (verdict.destructive or verdict.sends or substitution) and all(op in ("&&", "||", ";", "|") for op in ops) \
         and all(_quiet_redirect(o, t) for o, t in redirs) and all(_is_routine(w) for w in commands)
     return verdict
+
+
+# Programs that run what they are given: what comes out cannot be told from the line.
+RUNS_ANYTHING = re.compile(r"(?:^|[\s;&|(])(?:\S*/)?(?:bash|sh|zsh|dash|ksh|fish|python[\d.]*|perl|ruby|node|eval|exec|source|xargs|parallel|at|batch|crontab|systemd-run|nohup|setsid|screen|tmux|docker\s+(?:exec|run))(?:\s|$)|-exec\b|-delete\b", re.I)
+
+
+def serious(line: str, verdict: Verdict) -> bool:
+    """Asked about even when the operator gave full control: it removes, overwrites, stops or sends something, touches what the
+    assistant runs on, or hides what it does."""
+    return verdict.kind == CHANGE and (verdict.destructive or verdict.sends or bool(OWN_PROCESSES.search(line)) or bool(RUNS_ANYTHING.search(line))
+                                       or any(mark in line for mark in ("$(", "`", "<(", ">(")))

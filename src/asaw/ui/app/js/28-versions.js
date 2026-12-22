@@ -40,8 +40,8 @@
           else if (!s.spark.version) s.spark.install = latest;          // not known to be older: offered as an install, never as an update
         }
       }
-      // this computer's own copy of the app goes to the Spark where no published version is used
-      if (u && u.possible && u.available && gwCanUpdate() && gwFolderUpdates() && !sp.version) s.sync = { changes: u.changes || 0, standard: !d.working_copy };
+      // this computer's own copy of the app goes to the Spark where no published version is used, or where it is being worked on here
+      if (u && u.possible && u.available && gwCanUpdate() && gwFolderUpdates() && (!sp.version || d.working_copy)) s.sync = { changes: u.changes || 0, standard: !d.working_copy };
     }
     if (a) {
       if (a.state === "downloading" || a.state === "installing") s.own.busy = a.state;
@@ -257,7 +257,7 @@
       });
       return h("label", { class: "check", for: id, "data-tip": tip }, box, h("span", null, label));
     };
-    const sync = s.conn && gwCanUpdate() && gwFolderUpdates() && !s.spark.verified;
+    const sync = s.conn && gwCanUpdate() && gwFolderUpdates() && (!s.spark.verified || d.working_copy);      // a working copy may be newer than the release the Spark has
     return [swBack(),
       kv([
         [s.conn ? s.name : "Spark", !s.conn ? h("span", { class: "muted" }, "Not connected") : [s.spark.version || "Unknown", h("span", { class: "muted" }, s.spark.verified ? " · published release" : s.spark.dev ? " · not a published release" : "")]],

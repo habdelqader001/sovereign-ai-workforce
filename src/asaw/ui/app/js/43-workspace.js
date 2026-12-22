@@ -42,7 +42,8 @@
       W.canvas = h("div", { class: "ws-canvas", role: "group", "aria-label": "Workflow graph", tabindex: "-1" }, W.world, W.note);
       W.listHost = rowKeys(h("div", { class: "ws-list", hidden: true }));
       // The graph is the page. The composer lies over its lower edge, always in reach; the graph is fitted above it.
-      W.dock = h("div", { class: "ws-dock" }, W.composer.el);
+      W.ask = h("div", { class: "ws-ask", role: "status" });
+      W.dock = h("div", { class: "ws-dock" }, W.ask, W.composer.el);
       W.stage = h("div", { class: "ws-stage" }, W.canvas, W.listHost, W.dock);
       put(root, W.headHost, W.toolbar, W.stage);
       wsBindCanvas();
@@ -114,6 +115,7 @@
       }
     }
     renderWorkspace();
+    deskWatch(W.detail, W.run, W.ask);
     if (W.ended && W.ended === W.job && W.detail) wsAnnounce(W.detail);
     if (state.token && !document.hidden && state.view === "workspace" && (jobActive(W.detail) || list.some(jobActive))) {
       jobTimer = setTimeout(function () { jobTimer = null; loadWorkspace(); }, JOB_POLL_MS);
@@ -159,7 +161,10 @@
         if (s.info.saved > 0) badges.push({ kind: "ok", text: plural(s.info.saved, "note") + " saved", tip: "Saved in the agent memory of this Spark for later runs." });
         if (s.info.held_back > 0) badges.push({ kind: "warn", text: s.info.held_back + " held back", tip: "The text reads like an instruction, or carries a link or an address. No run is given it until a person has released it." });
       }
+      const desk = deskSteps(s), notDone = desk.filter(function (p) { return !p.ok; }).length;
+      if (desk.length) kids.push({ id: s.key + "/desktop", kind: "tool", icon: "monitor", title: "Desktop", tab: "screen", meta: plural(desk.length, "step") + (notDone ? " · " + notDone + " not done" : ""), status: notDone ? "warning" : "completed" });
       Object.keys(s.tools).forEach(function (name) {
+        if (desk.length && DESK_TOOLS.indexOf(name) >= 0) return;             // the desktop is one thing to a reader, not nine tools
         const t = s.tools[name];
         kids.push({ id: s.key + "/tool/" + name, kind: "tool", icon: name === "run_python" ? "terminal" : name === "query_table" ? "database" : name === "write_artifact" ? "download" : name === "search_documents" ? "search" : name === "view_document" ? "eye" : "file", title: name, tab: "tools",
           meta: "×" + (t.calls + t.refused) + (t.refused ? " · " + t.refused + " refused" : "") + (t.failed ? " · " + t.failed + " failed" : ""), status: t.refused || t.failed ? "warning" : "completed" });
@@ -614,13 +619,14 @@
     const allTools = [];
     s.calls.forEach(function (c) { c.tools.forEach(function (t) { allTools.push(t); }); });
     (s.loose || []).forEach(function (t) { allTools.push(t); });
-    const tabs = [
+    const desk = s.role === "desktop" || deskSteps(s).length ? [{ id: "screen", label: "Screen", render: function (out) { deskScreen(job, s, out); } }] : [];
+    const tabs = desk.concat([
       { id: "activity", label: "Activity", render: function (out) { stageActivity(job, s, out); } },
       { id: "calls", label: "Model calls", count: s.calls.length, render: function (out) { stageCalls(job, s, out); } },
       { id: "tools", label: "Tools", count: allTools.length, render: function (out) { stageTools(s, allTools, out); } },
       { id: "output", label: "Output", render: function (out) { stageOutput(job, run, s, out); } },
       { id: "prompt", label: "Prompt", render: function (out) { stagePrompt(job, run, s, out); } }
-    ];
+    ]);
     inspectorOpen(Object.assign(base, { kicker: stageSub(s) + " · run " + job.id, title: stageTitle(s), tabs: tabs, tab: tab || undefined,
       meta: [st(stn.kind, stn.label)].concat(stageFacts(s).map(function (f) { return h("span", null, f); })) }));
     if (origin === "ws" && !refresh) wsRevealSelected();

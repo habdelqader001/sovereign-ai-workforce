@@ -7,6 +7,7 @@ cannot promote a model.
 """
 from __future__ import annotations
 
+import base64
 import hmac
 import os
 import re
@@ -25,6 +26,10 @@ from pydantic import BaseModel, Field
 from .. import db, pipeline
 from ..agent_memory import store as memory_store
 from ..config import settings
+from ..desktop import box as desktop_box
+from ..desktop import live as desktop_live
+from ..desktop import screen as desktop_screen
+from ..desktop import setup as desktop_setup
 from ..cookbooks.report import profile_markdown
 from ..evaluation import recommend
 from ..inference import control
@@ -68,6 +73,9 @@ async def lifespan(_: FastAPI):
         stopped = toolbox.leftover_containers()          # parser sandboxes of a job that was cut off
         if stopped:
             log(logger, "leftover_parser_containers_stopped", count=len(stopped))
+        desktops = desktop_box.leftovers() + desktop_screen.leftovers()
+        if desktops:
+            log(logger, "leftover_desktops_stopped", count=desktops)
     if cfg.get("discovery.schedule_enabled", False):
         threading.Thread(target=_scheduler, daemon=True, name="discovery-scheduler").start()
     log(logger, "api_started", host=cfg.get("api.host"), port=cfg.get("api.port"))
@@ -157,7 +165,8 @@ def system() -> dict[str, Any]:
                       "self_correction": {"max_rounds": workflow.correction_limits()["max_rounds"]},
                       "agent_memory": {"enabled": memory_store.enabled(), "modes": list(memory_store.MODES), "notes": memory_store.counts()},
                       "model_control": {"enabled": True},
-                      "system_assistant": {"enabled": True, "session_permission": sysadmin.session_rules()["allowed"]},
+                      "desktop": desktop_live.rules(),
+                      "system_assistant": {"enabled": True, "session_permission": sysadmin.session_rules()["allowed"], "screen": sysadmin.session_rules()["screen"]},
                       "delete_runs": True}
     st["model_control"] = control.state(st, _running_tasks())     # a load in progress, and what would refuse one now
     return st
@@ -491,6 +500,7 @@ class JobRequest(BaseModel):
     execution_mode: str = "auto"             # how much planning, thinking and AI checking: auto, fast, standard or deep
     self_correction: int | None = None       # rounds a check may send the work back; 0 = off, left out = the path decides
     memory: str = "off"                      # the agent memory: off, read, or read_write
+    desktop: dict[str, Any] | bool | None = None   # computer use: {"sites": ["erp.example.com"]}; left out = no desktop
 
 
 @app.get("/api/jobs", dependencies=[Depends(require_api)])
@@ -503,7 +513,7 @@ def job_submit(req: JobRequest) -> dict[str, Any]:
     if not req.objective and not req.example:
         raise HTTPException(status_code=400, detail="give an objective or an example name")
     job_id = _guard(workflow.submit_job, req.objective, req.example, req.documents, req.require_review, req.evaluation_model,
-                    req.self_correction, req.memory, req.execution_mode)
+                    req.self_correction, req.memory, req.execution_mode, req.desktop)
     workflow.start_job_thread(job_id)
     return {"job_id": job_id, "status": "queued"}
 
@@ -596,12 +606,13 @@ def memory_delete(note_id: int) -> dict[str, Any]:
 class AssistantMessage(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     conversation: str | None = Field(default=None, max_length=40, pattern=r"^c[0-9a-f]{12}$")
+    screen: bool | None = None               # may it use the Spark's screen in this conversation; left out = as it was
 
 
 class CommandDecision(BaseModel):
     password: str | None = Field(default=None, max_length=1000)
     note: str = Field(default="", max_length=1000)
-    scope: str = Field(default="once", pattern="^(once|session)$")
+    scope: str = Field(default="once", pattern="^(once|session|full)$")      # full: full control for this session, where the screen is used
 
 
 def _assistant(fn, *args: Any, **kwargs: Any) -> Any:
@@ -627,7 +638,7 @@ def assistant_status() -> dict[str, Any]:
 
 @app.post("/api/assistant/messages", dependencies=[Depends(require_api)])
 def assistant_say(msg: AssistantMessage) -> dict[str, Any]:
-    return _assistant(sysadmin.assistant().say, msg.text, msg.conversation)
+    return _assistant(sysadmin.assistant().say, msg.text, msg.conversation, msg.screen)
 
 
 @app.get("/api/assistant/log", dependencies=[Depends(require_api)])
@@ -649,6 +660,40 @@ def assistant_stop(cid: str = Path_(pattern=r"^c[0-9a-f]{12}$")) -> dict[str, An
 def assistant_revoke(cid: str = Path_(pattern=r"^c[0-9a-f]{12}$")) -> dict[str, Any]:
     """Take back the permission for routine changes. Less may happen afterwards, so it needs no approver."""
     return _assistant(sysadmin.assistant().revoke, cid)
+
+
+@app.post("/api/assistant/conversations", dependencies=[Depends(require_api)])
+def assistant_begin() -> dict[str, Any]:
+    return _assistant(sysadmin.assistant().begin)
+
+
+class ScreenSwitch(BaseModel):
+    on: bool
+
+
+@app.post("/api/assistant/conversations/{cid}/screen", dependencies=[Depends(require_api)])
+def assistant_screen(switch: ScreenSwitch, cid: str = Path_(pattern=r"^c[0-9a-f]{12}$")) -> dict[str, Any]:
+    """Let the assistant use the Spark's screen in this conversation, or stop it. Every step that changes something is still asked about."""
+    return _assistant(sysadmin.assistant().set_screen, cid, switch.on)
+
+
+@app.post("/api/assistant/conversations/{cid}/full-control")
+def assistant_full_control(cid: str = Path_(pattern=r"^c[0-9a-f]{12}$"), actor: str = Depends(require_approver)) -> dict[str, Any]:
+    """An approver lets the assistant work on the screen without asking, for a limited time. Serious steps are asked about all the same."""
+    return _assistant(sysadmin.assistant().set_screen, cid, True, actor, True)
+
+
+@app.get("/api/assistant/conversations/{cid}/screen", dependencies=[Depends(require_api)])
+def assistant_screen_picture(cid: str = Path_(pattern=r"^c[0-9a-f]{12}$"), step: int | None = Query(default=None, ge=1, le=9999)) -> dict[str, Any]:
+    """The screen after a step, or as it is now, as a data: address."""
+    data = _assistant(sysadmin.assistant().picture, cid, step)
+    return {"picture": "data:image/png;base64," + base64.b64encode(data).decode("ascii") if data else None}
+
+
+@app.post("/api/assistant/screen/setup")
+def assistant_screen_setup(actor: str = Depends(require_approver)) -> dict[str, Any]:
+    """Build the container with the screen's controller on this machine. It downloads about 500 MB, so an approver starts it."""
+    return _assistant(desktop_setup.start, actor)
 
 
 @app.post("/api/assistant/conversations/{cid}/delete", dependencies=[Depends(require_api)])
@@ -770,6 +815,50 @@ def job_delete(job_id: str = Path_(pattern=r"^job-\d{8}-\d{6}-[0-9a-f]{6}$"), ac
         raise HTTPException(status_code=404, detail="unknown job") from exc
     except removal.InUse as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+JOB_ID = r"^job-\d{8}-\d{6}-[0-9a-f]{6}$"
+
+
+class DesktopAnswer(BaseModel):
+    step: int
+    answer: str = "once"                     # once, or site: this site for the rest of the run
+
+
+@app.get("/api/jobs/{job_id}/desktop", dependencies=[Depends(require_api)])
+def job_desktop(job_id: str = Path_(pattern=JOB_ID)) -> dict[str, Any]:
+    """The steps of a run's desktop so far, and the question that waits for a person."""
+    steps = db.query("SELECT ts, payload FROM job_events WHERE job_id=? AND type='desktop_step' ORDER BY seq", [job_id])
+    return {"waiting": desktop_live.waiting(job_id), "steps": [db.loads(s["payload"], {}) | {"at": s["ts"]} for s in steps]}
+
+
+@app.get("/api/jobs/{job_id}/desktop/{step}", dependencies=[Depends(require_api)])
+def job_desktop_picture(job_id: str = Path_(pattern=JOB_ID), step: int = Path_(ge=1, le=999)) -> dict[str, str]:
+    """The screen after a step, as a data: address: the page's policy allows no other kind of picture."""
+    data = desktop_live.picture(workflow.job_dir(job_id), step)
+    if data is None:
+        raise HTTPException(status_code=404, detail="no picture of this step")
+    return {"picture": "data:image/png;base64," + base64.b64encode(data).decode("ascii")}
+
+
+@app.post("/api/jobs/{job_id}/desktop/allow")
+def job_desktop_allow(req: DesktopAnswer, job_id: str = Path_(pattern=JOB_ID), actor: str = Depends(require_approver)) -> dict[str, Any]:
+    if req.answer not in ("once", "site"):
+        raise HTTPException(status_code=400, detail="a step is allowed once or for this site")
+    return _desktop_answer(job_id, req.step, req.answer, actor)
+
+
+@app.post("/api/jobs/{job_id}/desktop/refuse", dependencies=[Depends(require_api)])
+def job_desktop_refuse(req: DesktopAnswer, job_id: str = Path_(pattern=JOB_ID)) -> dict[str, Any]:
+    return _desktop_answer(job_id, req.step, "deny", "operator")
+
+
+def _desktop_answer(job_id: str, step: int, answer: str, actor: str) -> dict[str, Any]:
+    try:
+        desktop_live.answer(job_id, step, answer, actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=409, detail="this step no longer waits for an answer") from exc
+    return {"ok": True}
 
 
 @app.get("/api/deleted-jobs", dependencies=[Depends(require_api)])

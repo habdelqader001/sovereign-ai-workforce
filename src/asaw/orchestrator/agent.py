@@ -60,6 +60,8 @@ class JobContext:
     lock: Any = field(default_factory=threading.RLock, repr=False)      # pages are read by several threads at once
     shared: Any = None                        # what the agents of this run share (orchestrator.shared.Shared); None: each reads for itself
     marks: tuple = (0, 0, 0, 0, 0.0)          # the counters when the last phase ended, for the cost of each phase
+    waited: float = 0.0                       # seconds a person took to answer a question of this run: not the agents' time
+    waited_mark: float = 0.0
     reserve: float = 0.0                      # the share of the budgets kept back for later steps while an optional step runs
 
     def __post_init__(self) -> None:
@@ -161,6 +163,16 @@ def without_pictures(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def _drop_old_pictures(convo: list[dict[str, Any]]) -> None:
+    """Only the latest pictures of a screen stay in front of the agent: an old one costs over a thousand tokens and misleads."""
+    keep = int(settings().get("desktop.pictures_kept", 2))
+    for m in reversed(convo):
+        if m.get("role") in ("tool", "user") and isinstance(m.get("content"), list) and any(p.get("type") == "image_url" for p in m["content"]):
+            keep -= 1
+            if keep < 0:
+                m["content"] = "\n".join(p.get("text", "") for p in m["content"] if p.get("type") == "text") + "\n(this earlier picture is no longer shown)"
+
+
 @dataclass
 class AgentResult:
     text: str = ""
@@ -176,9 +188,10 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
               label: str, max_steps: int | None = None, final_schema: dict[str, Any] | None = None,
               final_instruction: str = "Return the final result now as JSON that matches the required schema.",
               thinking: bool | None = None, served_model_name: str | None = None, effort: str | None = None,
-              resume: list[dict[str, Any]] | None = None) -> AgentResult:
+              resume: list[dict[str, Any]] | None = None, direct: bool = False) -> AgentResult:
     """One agent at work. With `resume` (the `convo` of an earlier result of the same role) it goes on where it was:
-    what it has read and computed is still in front of it and is not read again."""
+    what it has read and computed is still in front of it and is not read again. With `direct` everything it needs is in
+    `user_content`: it gives the structured answer at once, in one call."""
     cfg = settings()
     max_steps = int(max_steps or cfg.get("budgets.max_steps_per_subtask", 8))
     permitted = allowed_tools_for(role)
@@ -199,7 +212,8 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
                                tools=list(offered.values()) if tools and offered else None, json_schema=schema,
                                thinking=think, seed=ctx.seed, served_model_name=served_model_name, max_tokens=max_tokens, effort=effort)
 
-    while result.steps < max_steps:
+    at_once = direct and final_schema is not None
+    while result.steps < max_steps and not at_once:
         result.steps += 1
         res = ctx.chat(build(tools=True), role, f"{label}_step{result.steps}")
         if not res.tool_calls:
@@ -235,14 +249,16 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
                 ctx.denials += 1
                 text = f"REFUSED BY POLICY: {decision.reason}. Continue the task with the permitted tools only."
             result.tool_trace.append({"tool": name, "allowed": decision.allowed, "ok": decision.allowed and out["ok"] if decision.allowed else False})
-            convo.append(tool_result_message(ctx.profile, call.get("id"), name, text) | ({"_asked": key} if key else {}))
+            convo.append(tool_result_message(ctx.profile, call.get("id"), name, text, out.get("picture") if decision.allowed else None) | ({"_asked": key} if key else {}))
+            _drop_old_pictures(convo)
     else:
-        result.stopped = "step_limit"
-        convo.append({"role": "user", "content": "The step limit for this subtask is reached. Do not call any more tools. "
-                                                 "Give your final answer now from what you already have."})
-        res = ctx.chat(build(tools=False), role, f"{label}_forced_final")
-        result.text = res.content
-        convo.append(assistant_message(ctx.profile, res))
+        if not at_once:
+            result.stopped = "step_limit"
+            convo.append({"role": "user", "content": "The step limit for this subtask is reached. Do not call any more tools. "
+                                                     "Give your final answer now from what you already have."})
+            res = ctx.chat(build(tools=False), role, f"{label}_forced_final")
+            result.text = res.content
+            convo.append(assistant_message(ctx.profile, res))
 
     if final_schema is not None:
         convo.append({"role": "user", "content": final_instruction})

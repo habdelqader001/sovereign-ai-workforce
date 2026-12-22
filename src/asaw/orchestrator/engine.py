@@ -21,6 +21,7 @@ from typing import Any
 
 from .. import db, jsonschema_lite
 from ..config import settings
+from ..cookbooks.sanitizer import wrap_untrusted
 from ..ingest import pipeline as reading
 from . import adaptive, validation
 from . import workflow as wf
@@ -67,6 +68,7 @@ class Engine:
     def run(self) -> dict[str, Any]:
         ctx, job = self.ctx, self.job
         signals = adaptive.read(job["objective"], ctx.tools.docs)
+        signals.desktop = ctx.tools.desktop is not None
         self.choice = choice = adaptive.choose(self.budgets.get("execution_mode") or "auto", signals, self.rounds)
         ctx.event("execution", "engine", {"action": "chosen", **choice.record()})
         self.remember(choice.path)
@@ -172,6 +174,8 @@ class Light(wf._FreeRun):
         return (self.ctx.shared.evidence + "\n\n" if self.ctx.shared.evidence else "") + f"Objective: {self.job['objective']}" + (f"\n\n{self.recalled}" if self.recalled else "")
 
     def uncalled(self) -> str:
+        if self.ctx.tools.desktop is not None and self.ctx.tools.desktop.steps and not self.program["checked"]:
+            return "Not called for at this risk. The answer was read on the desktop's screen: its steps and pictures show where."
         return ("Not called for: the risk is low, and a program could check what the answer rests on." if self.program["checked"]
                 else "Not called for at this risk. No program could check the answer either: it is the model's own knowledge.")
 
@@ -240,11 +244,21 @@ class Light(wf._FreeRun):
             return f"The risk is {s.risk}."
         if self.program["problems"]:
             return "The program checks left points open."
+        if self.ctx.tools.desktop is not None and any("asked" in s for s in self.ctx.tools.desktop.steps):
+            return "Something was sent or changed on a site."
         if self.before is not None:
             return "A lighter attempt was not accepted."
         if s.complexity >= 3 and not self.program["calculated"]:
             return "The answer rests on reasoning that a program cannot check."
         return None
+
+    def on_the_desktop(self) -> str:
+        """For the agent that checks: what really happened on the desktop. It has none itself, so it can change nothing there."""
+        desk = self.ctx.tools.desktop
+        if desk is None or not desk.steps:
+            return ""
+        return ("\n\nThe work was done on a desktop that you cannot see. This is the record of its steps, made by a program; check the answer against it, and each value that was entered or read "
+                "against the objective and the documents. A step marked NOT DONE did not happen.\n" + wrap_untrusted(desk.record(), "desktop record", 14000))
 
     def independent(self, why: str, task: str) -> None:
         """A second agent works the answer out for itself. What it finds goes back, and it looks again."""
@@ -253,8 +267,11 @@ class Light(wf._FreeRun):
         self.sc = sc = wf._Correction(ctx, rounds)
         sid, t = self.engine.step("verification", "A second agent checks the answer independently."), time.monotonic()
         tools = wf._tools_for("verifier", self.memory, ctx.shared)
-        content = f"{ctx.shared.evidence}\n\nObjective: {self.job['objective']}\n\nThe answer to check:\n{self.answer[:16000]}"
-        res = self.agent("verifier", CHECK_TASK, content, tools, f"{sid}_verification", final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL, effort="low" if self.signals.risk == "low" else None)
+        content = f"{ctx.shared.evidence}\n\nObjective: {self.job['objective']}\n\nThe answer to check:\n{self.answer[:16000]}{self.on_the_desktop()}"
+        # a record of steps is compared, not worked out: with no documents to open there is nothing to look up and little to think about
+        plain = bool(self.on_the_desktop()) and not self.docs
+        res = self.agent("verifier", CHECK_TASK, content, [] if plain else tools, f"{sid}_verification", final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL, direct=plain,
+                         **({"thinking": False} if self.on_the_desktop() and self.signals.risk != "high" else {"effort": "low" if self.signals.risk == "low" else None}))
         found = wf._findings(res)
         self.phases[sid] = wf._phase(ctx, sid, t, type="verification", steps=res.steps, tool_calls=len(res.tool_trace), **({"findings": len(found)} if found is not None else {}))
         entry: dict[str, Any] = {"after": sid, "kind": "verifier", "target": "work", "found": len(found or []), "findings": [wf._say(f) for f in found or []], "rounds": [], "open": [], "resolved": False}
@@ -272,15 +289,17 @@ class Light(wf._FreeRun):
             done += 1
             listing = "\n".join(f"{i}. {wf._say(f)}" for i, f in enumerate(still, 1))
             rework, recheck = f"{sid}r{done}", f"{sid}c{done}"
+            if ctx.tools.desktop is not None:
+                ctx.tools.desktop.correct()
             with sc.charged():
                 t = time.monotonic()
                 fixed = self.work(task, "A second agent checked your answer and found:\n" + listing + "\n\nGo through these points one by one with the tools. Correct what is wrong; where the finding "
-                                  "is mistaken, keep what you had. Reply with the complete answer only, as if it were the first, without mentioning this check.", f"{rework}_rework", (True, "medium"), 8)
+                                  "is mistaken, keep what you had. Reply with the complete answer only, as if it were the first, without mentioning this check." + (" Look first at what is really there now. Do not send or save anything a second time unless what was saved is wrong." if ctx.tools.desktop is not None else ""), f"{rework}_rework", (True, "medium"), 8)
                 self.settle(sid, task, (True, "low"), f"{rework}_repair")
                 self.phases[rework] = wf._phase(ctx, rework, t, type="rework", of=sid, round=done, steps=fixed.steps, tool_calls=len(fixed.tool_trace))
                 t = time.monotonic()
                 res = self.agent("verifier", CHECK_TASK, f"The answer was corrected. Check the points you found again, and anything the correction changed. A point is resolved when the new answer agrees with "
-                                 f"the documents, or when your finding was mistaken.\n\nThe corrected answer:\n{self.answer[:16000]}", tools, f"{recheck}_recheck", resume=res.convo,
+                                 f"the documents, or when your finding was mistaken.\n\nThe corrected answer:\n{self.answer[:16000]}{self.on_the_desktop()}", tools, f"{recheck}_recheck", resume=res.convo,
                                  final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL)
                 again = wf._findings(res)
                 self.phases[recheck] = wf._phase(ctx, recheck, t, type="recheck", of=sid, round=done, steps=res.steps, tool_calls=len(res.tool_trace), **({"findings": len(again)} if again is not None else {}))

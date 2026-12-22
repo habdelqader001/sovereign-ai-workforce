@@ -70,7 +70,11 @@ screen in a browser, in both themes and at a phone's width.
 
 Never try consequential actions (installing, updating, restarting, approving, deleting, running agents) against somebody's
 Spark without asking them first. `scripts/bench_execution.py` compares two versions on generated tasks in a scratch
-`ASAW_HOME`.
+`ASAW_HOME`. `scripts/bench_desktop.py` measures a run's desktop on small made-up tasks, each judged by a program.
+
+`tests/integration/test_desktop_live.py` tries to break out of a real desktop; it needs Docker and the desktop's image
+(`src/asaw/desktop/image/build.sh`), and no model. The image takes NVIDIA NOCA at one reviewed commit and changes three places in it
+(`adapt.py`). To move to a newer NOCA, change the commit in `build.sh`; the build stops when those places have changed.
 
 ## Releases
 

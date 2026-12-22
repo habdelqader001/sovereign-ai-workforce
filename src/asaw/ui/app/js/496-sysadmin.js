@@ -11,7 +11,8 @@
       const U = ui.sysadmin = { head: h("div", { class: "ws-head" }), thread: h("div", { class: "sa-thread", role: "log", "aria-label": "Conversation" }), allow: h("div", { class: "sa-allow-host" }), sig: "" };
       U.composer = saComposer();
       U.scroll = h("div", { class: "sa-scroll", tabindex: "-1" }, U.thread);
-      U.dock = h("div", { class: "sa-dock" }, U.allow, U.composer.el);
+      U.screen = h("div", { class: "sa-allow-host" });
+      U.dock = h("div", { class: "sa-dock" }, U.screen, U.allow, U.composer.el);
       put(root, U.head, U.scroll, U.dock);
       U.scroll.addEventListener("scroll", function () { U.free = U.scroll.scrollHeight - U.scroll.scrollTop - U.scroll.clientHeight > 80; });      // reading further up: new lines do not pull the page down
     },
@@ -68,16 +69,17 @@
         : !st0 ? (S.error ? errorBox(S.error, function () { saLoad(true); }) : loading())
         : emptyState({ icon: "bot", title: load ? "Load the production model to start" : "The assistant can't work yet", text: st0.why,
           actions: load ? [btn("Load the production model", function (b) { mcLoadOpen(null, b); }, { cls: "primary", icon: "play", id: "sa-load" })] : [] })]);
-      swap(U.allow, []);
+      swap(U.allow, []); swap(U.screen, []);
       return;
     }
     const p = conv && conv.permission;
+    scSync(U.screen, conv);
     swapIfChanged(U.allow, JSON.stringify(p || null), function () { return p ? [saPermission(p)] : []; });
-    const sig = JSON.stringify([S.cid, S.error, conv && conv.status, conv && conv.error, (conv && conv.items || []).map(function (i) { return [i.id, i.state, i.state === "running" ? i.output_chars : 0, i.asks]; }), conv ? 0 : [(st0.conversations || []).length, saIdeas()]]);
+    const sig = JSON.stringify([S.cid, S.error, conv && conv.status, conv && conv.error, (conv && conv.items || []).map(function (i) { return [i.id, i.state, i.state === "running" ? i.output_chars : 0, i.asks]; }), conv && conv.items.length ? 0 : [(st0.conversations || []).length, saIdeas()]]);
     if (sig !== U.sig && !busyIn(U.thread)) {
       const fresh = !U.sig;
       U.sig = sig;
-      swap(U.thread, conv ? saThread(conv) : saStart());
+      swap(U.thread, conv && conv.items.length ? saThread(conv) : saStart());
       if (conv && (fresh || !U.free)) U.scroll.scrollTop = U.scroll.scrollHeight;
     }
     U.composer.sync(conv);
@@ -86,19 +88,19 @@
   function saHead() {
     const S = saState(), st0 = S.status || {}, list = st0.conversations || [];
     const picker = h("button", { type: "button", class: "btn ws-picker", id: "sa-history", "aria-haspopup": "dialog", "aria-expanded": "false", "aria-label": "Conversations" + (S.conv ? ", showing " + S.conv.title : "") },
-      icon("history"), h("span", { class: "trunc" }, S.conv ? String(S.conv.title) : "Conversations"), icon("chev-down", "sm"));
+      icon("history"), h("span", { class: "trunc" }, S.conv && S.conv.title ? String(S.conv.title) : "Conversations"), icon("chev-down", "sm"));
     picker.addEventListener("click", function () {
       openHistory(picker, { label: "Conversations", placeholder: "Search conversations", empty: "No conversations yet.",
         items: (saState().status.conversations || []).map(function (c) {
           const busy = saWorking(c);
           return { id: c.id, title: String(c.title || "Conversation"), at: c.updated, on: c.id === S.cid, onPick: function () { saOpen(c.id); },
-            mark: c.allowed ? h("span", { class: "sa-shield", "data-tip": "Routine changes are allowed" }, icon("shield", "sm")) : null,
+            mark: c.allowed ? h("span", { class: "sa-shield", "data-tip": "Changes are allowed without asking" }, icon("shield", "sm")) : null,
             state: busy ? st(c.status === "waiting" ? "wait" : "run", c.status === "waiting" ? "Waits for you" : "Working") : c.status === "error" ? st("bad", "Stopped") : null,
             keep: busy ? "Stop it first." : null, onDelete: saState().status.session ? function () { saForget(c); } : null };          // a Spark that runs an earlier version keeps its conversations
         }) });
     });
     return [h("div", { class: "page-title" }, h("h1", { tabindex: "-1" }, "AI System Assistant"),
-        hint("The production model on this Spark diagnoses and maintains it. Checks that only read run by themselves; anything that changes the Spark asks you first, in the conversation. Reading keys or passwords, erasing disks and stopping the model or this app are never run.", "the AI System Assistant")),
+        hint("The production model on this Spark diagnoses and maintains it. Checks that only read run by themselves; anything that changes the Spark asks you first, in the conversation. It can use the Spark's screen too, when you turn that on below. Reading keys or passwords, erasing disks and stopping the model or this app are never run.", "the AI System Assistant")),
       list.length ? picker : null,
       st0.model ? h("span", { class: "sa-local", tabindex: "0", "data-tip": "Answers come from " + st0.model + " on this Spark. No request goes to an outside AI service." }, icon("lock", "sm"), "Local · " + String(st0.model).split("/").pop()) : null,
       h("span", { class: "spacer" }),
@@ -142,14 +144,14 @@
   // ---- the conversation
   const SA_STATES = { done: ["ok", "Done"], failed: ["bad", "Failed"], timeout: ["bad", "Took too long"], stopped: ["neutral", "Stopped"],
     refused: ["blocked", "Not allowed"], declined: ["neutral", "Denied"], running: ["run", "Running"] };
-  const SA_EVENTS = { allowed: ["info", "Allowed for the session"], revoked: ["neutral", "Permission taken back"], ended: ["neutral", "Permission ended"] };
+  const SA_EVENTS = { allowed: ["info", "Allowed for the session"], revoked: ["neutral", "Permission taken back"], ended: ["neutral", "Permission ended"], "screen on": ["info", "Screen turned on"], "screen off": ["neutral", "Screen turned off"] };
   function saThread(conv) {
     const S = saState(), out = [], live = saWorking(conv);
     let steps = [];
     const flush = function () { if (steps.length) { out.push(saSteps(steps)); steps = []; } };
     const last = conv.items.length - 1;
     conv.items.forEach(function (item, i) {
-      if (item.type === "action" && item.state !== "waiting" && item.state !== "running") { steps.push(item); return; }
+      if (item.type === "action" && item.state !== "waiting" && item.state !== "running") { if (steps.length && scIs(steps[0]) !== scIs(item)) flush(); steps.push(item); return; }
       flush();
       if (item.type === "user") out.push(h("div", { class: "sa-you" }, item.text));
       else if (item.type === "assistant") {
@@ -172,7 +174,7 @@
     if (list.length === 1) return h("div", { class: "sa-steps" }, saStep(list[0]));
     const bad = list.filter(function (i) { return i.state === "failed" || i.state === "timeout"; }).length, no = list.filter(function (i) { return i.state === "refused" || i.state === "declined"; }).length;
     const all = list.every(function (i) { return (i.verdict || {}).kind === "read"; }), t = list.reduce(function (a, i) { return a + (i.seconds || 0); }, 0);
-    return h("div", { class: "sa-steps" }, details("sa-g-" + list[0].id, h("span", { class: "sa-sum" }, st(bad ? "warn" : "ok", (all ? "Ran " + list.length + " checks" : "Ran " + (list.length - no) + " commands") + (no ? ", " + no + " not run" : "") + (bad ? ", " + bad + " failed" : "")), h("span", { class: "sa-meta" }, saTime(t))),
+    return h("div", { class: "sa-steps" }, details("sa-g-" + list[0].id, h("span", { class: "sa-sum" }, st(bad ? "warn" : "ok", (scIs(list[0]) ? list.length + " steps on the screen" : all ? "Ran " + list.length + " checks" : "Ran " + (list.length - no) + " commands") + (no ? ", " + no + " not run" : "") + (bad ? ", " + bad + " failed" : "")), h("span", { class: "sa-meta" }, saTime(t))),
       function () { return list.map(saStep); }));
   }
   function saStep(item) {
@@ -180,6 +182,7 @@
     return details("sa-s-" + item.id, h("span", { class: "sa-sum" }, st(s[0], item.purpose || item.command), item.state === "refused" || item.state === "declined" ? h("span", { class: "sa-meta" }, s[1]) : h("span", { class: "sa-meta" }, saTime(item.seconds))), function () { return saInside(item); });
   }
   function saInside(item) {
+    if (scIs(item)) return scInside(item);
     const v = item.verdict || {}, s = SA_STATES[item.state] || ["", item.state];
     const who = item.decided_by === "rules" ? (v.kind === "read" ? "Only reads, so it ran by itself" : null) : item.decided_by === "session" ? "Allowed for this session" : item.decided_by === "timeout" ? null : item.decided_by && item.state !== "declined" ? "You allowed it" : null;
     return [saCode(item.command),
@@ -204,6 +207,7 @@
 
   // ---- the one approval, where the command is
   function saAsk(item) {
+    if (scIs(item)) return scAsk(item);
     const S = saState(), v = item.verdict || {}, rules = (S.status && S.status.session) || {}, id = "sa-ask-" + item.id, direct = state.mode !== "gateway";
     const field = function (label, hintText, name, complete) {
       const el = h("input", { type: "password", id: id + name, autocomplete: complete, autocapitalize: "off", spellcheck: "false", placeholder: label, "aria-label": label, "aria-describedby": id + name + "-h" });
@@ -257,10 +261,12 @@
   }
   // The permission stays in sight for as long as it holds, with its end and the way to take it back.
   function saPermission(p) {
+    const full = p.level === "full";
     const d = parseTime(p.until);
     return h("div", { class: "sa-allow", role: "status" }, icon("shield", "sm"),
-      h("span", { class: "grow", tabindex: "0", "data-tip": "Installs, updates, downloads and service starts in this conversation run without asking. Deleting, overwriting, stopping, sending data away and anything unusual still asks. Commands with sudo ask for its password." },
-        "Routine changes are allowed until " + (d ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "the session ends"), p.used ? h("span", { class: "muted" }, " · " + p.used + " run") : null),
+      h("span", { class: "grow", tabindex: "0", "data-tip": full ? "The assistant uses the screen and runs commands in this conversation without asking. Deleting, sending, stopping and giving access still ask, as far as a name on the screen tells. Passwords are always yours to type."
+        : "Installs, updates, downloads and service starts in this conversation run without asking. Deleting, overwriting, stopping, sending data away and anything unusual still asks. Commands with sudo ask for its password." },
+        (full ? "Full control until " : "Routine changes are allowed until ") + (d ? pad2(d.getHours()) + ":" + pad2(d.getMinutes()) : "the session ends"), p.used ? h("span", { class: "muted" }, " · " + (full ? plural(p.used, "step") : p.used + " run")) : null),
       btn("Revoke", async function (b) {
         lock(b, true);
         try { await api("/api/assistant/conversations/" + encodeURIComponent(saState().cid) + "/revoke", { method: "POST" }); } catch (err) { if (!isAuth(err)) notify("error", errText(err)); }
@@ -277,7 +283,8 @@
     U.composer.sync(S.conv);
     try {
       if (wait) { if (await saDecline(wait, t.slice(0, 1000))) U.composer.clear(); return; }      // words instead of a yes: not this, but that
-      S.conv = await api("/api/assistant/messages", { method: "POST", body: { text: t, conversation: S.cid } });
+      S.conv = await api("/api/assistant/messages", { method: "POST", body: Object.assign({ text: t, conversation: S.cid }, S.cid || !S.screen ? {} : { screen: true }) });
+      S.screen = false;
       S.cid = S.conv.id; S.at = Date.now(); S.error = "";
       U.free = false;
       U.composer.clear();
@@ -303,7 +310,8 @@
     const send = h("button", { type: "submit", class: "btn primary iconbtn wsc-send", id: "sa-send", "aria-label": "Send", "data-tip": "Send" }, icon("arrow-up"));
     const stop = h("button", { type: "button", class: "btn iconbtn wsc-send sa-stop", id: "sa-stop", "aria-label": "Stop", "data-tip": "Stop", hidden: true, onclick: saStop }, icon("stop"));
     const foot = h("span", { class: "sa-foot xs muted" });
-    const form = h("form", { class: "wsc", novalidate: true }, h("div", { class: "wsc-box sa-box" }, box, h("div", { class: "wsc-row" }, foot, h("span", { class: "spacer" }), stop, send)));
+    const pill = h("span", { class: "sc-pill-host" });
+    const form = h("form", { class: "wsc", novalidate: true }, h("div", { class: "wsc-box sa-box" }, box, h("div", { class: "wsc-row" }, pill, foot, h("span", { class: "spacer" }), stop, send)));
     const grow = function () { box.style.height = "auto"; box.style.height = Math.min(box.scrollHeight, 240) + "px"; };
     box.addEventListener("input", grow);
     form.addEventListener("submit", function (ev) { ev.preventDefault(); const c = saState().conv; if (!saWorking(c) || c.status === "waiting") saSend(box.value); });
@@ -317,6 +325,7 @@
         box.placeholder = waits ? "Or say what to do instead" : conv ? "Reply, or give it another task" : "Ask about this Spark, or give it a task";
         send.hidden = busy && !waits; stop.hidden = !busy;
         send.disabled = saState().sending;
+        swapIfChanged(pill, scSig(conv), function () { const b = scPill(conv); return b ? [b] : []; });
         foot.textContent = conv && conv.permission ? "" : "Checks run by themselves. Changes ask first.";
       }
     };
@@ -336,7 +345,7 @@
         if (r.event === "permission") return h("div", { class: "sa-log-event" }, line, h("span", { class: "sa-meta" }, [by, r.note].filter(Boolean).join(" · ")));
         return details("sa-l-" + (r.action || i), line, function () {
           return [saCode(r.command), r.purpose ? h("p", { class: "small" }, r.purpose) : null, r.output_end ? pre(r.output_end, "sa-out") : null,
-            h("p", { class: "sa-meta" }, [s[1], isNum(r.exit_code) ? "exit code " + r.exit_code : null, saTime(r.seconds), by].filter(Boolean).join(" · "))];
+            h("p", { class: "sa-meta" }, [s[1], r.screen && r.window ? "in " + r.window : null, isNum(r.exit_code) ? "exit code " + r.exit_code : null, saTime(r.seconds), by].filter(Boolean).join(" · "))];
         });
       })));
     } });

@@ -105,7 +105,7 @@ def read_in(dfd: int, name: str, max_bytes: int = MAX_READ_BYTES) -> str:
         os.close(fd)
 
 
-def write_in(dfd: int, name: str, text: str, exclusive: bool = False, mode: int = 0o666) -> None:
+def write_in(dfd: int, name: str, text: str | bytes, exclusive: bool = False, mode: int = 0o666) -> None:
     """Write `text` to the regular file `name` in the open folder: never through a link, never into a pipe.
 
     With `exclusive`, the name must not exist yet in any form.
@@ -119,7 +119,7 @@ def write_in(dfd: int, name: str, text: str, exclusive: bool = False, mode: int 
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise UnsafePath(f"{name} is {_kind(os.fstat(fd).st_mode)}")
         os.ftruncate(fd, 0)                                   # only once it is known to be a regular file
-        view = memoryview(text.encode("utf-8"))
+        view = memoryview(text if isinstance(text, bytes) else text.encode("utf-8"))
         while view:
             view = view[os.write(fd, view):]
     finally:

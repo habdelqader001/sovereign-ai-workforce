@@ -50,7 +50,8 @@
     const chips = h("div", { class: "wsc-chips" }), pillHost = h("div"), line = h("p", { class: "wsc-line", id: "wsc-line", role: "status" }), msg = h("p", { class: "form-msg", role: "alert" });
     const send = h("button", { type: "submit", class: "btn primary iconbtn wsc-send", id: "wsc-send", "aria-label": "Start run", "data-tip": "Start run" }, icon("arrow-up"));
     const more = iconBtn("settings", "More options…", function () { openNewRun({ objective: text.value.trim(), mode: C.mode }); }, { id: "ws-new", tip: "More options: agent memory, correction rounds, human review, a folder on the Spark, or the built-in example." });
-    const box = h("div", { class: "wsc-box" }, chips, text, h("div", { class: "wsc-row" }, attach, more, h("span", { class: "spacer" }), pillHost, send));
+    const deskHost = h("div"), deskBtn = h("span");
+    const box = h("div", { class: "wsc-box" }, chips, deskHost, text, h("div", { class: "wsc-row" }, attach, deskBtn, more, h("span", { class: "spacer" }), pillHost, send));
     const form = h("form", { class: "wsc", id: "wsc", novalidate: true }, msg, box, line, picker);
     const grow = function () { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 240) + "px"; };
     text.addEventListener("input", grow);
@@ -103,6 +104,7 @@
       if (D.files.some(function (e) { return e.error; })) { msg.textContent = "Remove the files that cannot be sent."; return; }
       const body = { objective: ask };
       if (execFeature()) body.execution_mode = C.mode;
+      if (C.desk && C.desk.on) body.desktop = C.desk.body();
       let sent = null;
       msg.textContent = "";
       if (D.files.length) {
@@ -112,7 +114,7 @@
         D.busy = false; C.progress = null; lock(send, false); draw();
         if (!sent) return;
       }
-      const ok = await submitJob(body, send, msg, function () { text.value = ""; grow(); D.files = []; draw(); }, "workspace");
+      const ok = await submitJob(body, send, msg, function () { text.value = ""; grow(); D.files = []; if (C.desk) C.desk.clear(); draw(); }, "workspace");
       if (!ok && sent) discardUpload(sent.id);
     });
     C.el = form;
@@ -120,6 +122,8 @@
     C.refresh = function () {
       const f = execFeature(), sig = f ? f.modes.join() + f.least : "";
       if (sig !== C.sig) { C.sig = sig; swap(pillHost, [execPicker("wsc-mode", C.mode, function (m) { C.mode = m; line.textContent = said(); })]); draw(); }
+      const df = deskFeature(), dsig = df ? "on" + (df.internal_sites || []).join() : "";
+      if (dsig !== C.deskSig && !(C.desk && C.desk.on)) { C.deskSig = dsig; C.desk = deskChoice(null); swap(deskHost, C.desk ? [C.desk.row] : []); swap(deskBtn, C.desk ? [C.desk.toggle] : []); }
       if (D.support === undefined && state.token && !C.asking) {
         C.asking = true;
         uploadSupport().then(function (s) { D.support = s && s.limits && s.limits.part_bytes ? s : null; draw(); }, function () { D.support = undefined; C.asking = false; });

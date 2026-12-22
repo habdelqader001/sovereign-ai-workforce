@@ -2,9 +2,9 @@
   // deriveRun(job) turns one job record and its audit events into the structure the trace view and
   // the agent workspace draw: who acted, in which order, for how long, with which tools. It reads
   // only what the server recorded. It has no access to the page, so it can be checked on its own.
-  const ROLE_LABEL = { router: "Router", reader: "Reader", planner: "Planner", extractor: "Extractor", executor: "Executor", verifier: "Verifier", writer: "Writer", assistant: "Assistant", orchestrator: "Orchestrator",
+  const ROLE_LABEL = { router: "Router", reader: "Reader", planner: "Planner", extractor: "Extractor", executor: "Executor", desktop: "Desktop agent", verifier: "Verifier", writer: "Writer", assistant: "Assistant", orchestrator: "Orchestrator",
     memory_keeper: "Memory keeper" };
-  const ROLE_ICON = { router: "route", reader: "scan", planner: "list", extractor: "file", executor: "terminal", verifier: "approvals", writer: "message", outcome: "target", assistant: "bot", memory_keeper: "database" };
+  const ROLE_ICON = { router: "route", reader: "scan", planner: "list", extractor: "file", executor: "terminal", desktop: "monitor", verifier: "approvals", writer: "message", outcome: "target", assistant: "bot", memory_keeper: "database" };
   const CHECK_LABEL = { evidence_check: "Evidence check", recomputation: "Recomputation", report_check: "Report check", orchestrator: "Verification",
     verifier: "Verifier's verdict", program_checks: "Program checks", final_checks: "Citation and file checks" };
   const EVENT_LABEL = { llm_call: "Model call", tool_call: "Tool call", policy_decision: "Policy decision", security_flag: "Security flag", structured_output: "Structured answer",
@@ -270,7 +270,9 @@
     switch (e.type) {
       case "security_flag": case "plan_rejected": return "warn";
       case "policy_decision": return p.allowed ? "neutral" : "warn";
-      case "tool_call": return p.ok === false ? "warn" : "neutral";
+      case "tool_call": case "desktop_step": return p.ok === false ? "warn" : "neutral";
+      case "desktop_question": return "info";
+      case "desktop_connection": return p.allowed ? "neutral" : "warn";
       case "llm_call": return p.error || (isNum(p.status_code) && p.status_code !== 200) ? "bad" : "neutral";
       case "structured_output": return p.valid === false ? "warn" : "neutral";
       case "execution": return p.action === "escalated" ? "warn" : "info";
@@ -294,6 +296,10 @@
         p.finish_reason ? "finish " + p.finish_reason : null, Array.isArray(p.tool_calls) && p.tool_calls.length ? "calls " + p.tool_calls.join(" ") : null,
         p.error ? "error " + compact(p.error, 120) : null]);
       case "policy_decision": return j([p.tool, p.allowed ? "allowed" : "REFUSED", p.reason ? compact(p.reason, 140) : null]);
+      case "desktop_step": return j([deskSay(p), p.ok ? null : "not done: " + compact(String(p.why || ""), 100)]);
+      case "desktop_question": return j([deskSay(p), p.why]);
+      case "desktop_answer": return j([p.answer === "deny" ? "refused" : p.answer === "site" ? "allowed on this site" : "allowed once", isNum(p.waited_s) ? "after " + p.waited_s + " s" : null]);
+      case "desktop_connection": return j([p.site, p.allowed ? "let through" : "REFUSED", p.why]);
       case "tool_call": return j([p.tool, p.ok === false ? "failed" : "ok", isNum(p.output_chars) ? p.output_chars + " characters of output" : null,
         p.arguments ? compact(p.arguments, 100) : null]);
       case "security_flag": return j([p.source ? "document " + p.source : null, Array.isArray(p.patterns) ? "patterns " + p.patterns.join(" ") : null]);

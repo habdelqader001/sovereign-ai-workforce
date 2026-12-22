@@ -4,6 +4,10 @@ Each version's points are shown in the dashboard under Software updates. They ar
 Spark. Versions follow [semantic versioning](https://semver.org): the first number changes when something stops working
 the way it did, the second when something is added, the third for corrections.
 
+## 1.1.0
+
+- The AI System Assistant can now see and use the DGX Spark's screen, like a person would, using NVIDIA NOCA.
+
 ## 1.0.0
 
 The first production release.
