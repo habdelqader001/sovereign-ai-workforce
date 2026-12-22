@@ -1,0 +1,66 @@
+name: mac app
+# Builds the Mac app and its disk image on a clean Mac, starts the app and quits it again.
+# On a push it is signed "ad hoc": a test, kept with the run and never published. Started by hand with
+# "signed", it is signed and checked by Apple, with the secrets of the environment "mac-signing":
+#   MAC_CERTIFICATE           the Developer ID Application certificate with its key (.p12), base64
+#   MAC_CERTIFICATE_PASSWORD  the password of that file
+#   MAC_NOTARY_KEY            an App Store Connect API key for notarization (.p8), as text
+#   MAC_NOTARY_KEY_ID         its key ID
+#   MAC_NOTARY_ISSUER         its issuer ID
+# scripts/make_release.py publish then adds the signed image of the same commit to the release, and
+# the zip of the same app, which installed apps download to update themselves.
+on:
+  push:
+    branches: [main]
+    paths: ["packaging/mac/**", "scripts/build_mac_app.py", "src/asaw/gateway/**", "src/asaw/version.py", ".github/workflows/mac-app.yml"]
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Sign it and let Apple check it
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    environment: ${{ inputs.signed && 'mac-signing' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build for testing
+        if: ${{ !inputs.signed }}
+        run: python3 scripts/build_mac_app.py --out dist/app
+      - name: Build, sign and have it checked by Apple
+        if: ${{ inputs.signed }}
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
+          MAC_NOTARY_KEY_ID: ${{ secrets.MAC_NOTARY_KEY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/signing.keychain-db"; password="$(uuidgen)"
+          trap 'security delete-keychain "$keychain" || true; rm -f "$RUNNER_TEMP"/certificate.p12 "$RUNNER_TEMP"/notary.p8' EXIT
+          printf %s "$MAC_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          printf %s "$MAC_NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$MAC_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application/ {print $2; exit}')"
+          test -n "$identity" || { echo "MAC_CERTIFICATE holds no Developer ID Application certificate"; exit 1; }
+          xcrun notarytool store-credentials asaw --key "$RUNNER_TEMP/notary.p8" --key-id "$MAC_NOTARY_KEY_ID" --issuer "$MAC_NOTARY_ISSUER" --keychain "$keychain"
+          python3 scripts/build_mac_app.py --out dist/app --identity "$identity" --notary-profile asaw --notary-keychain "$keychain"
+      - name: Start it and quit it
+        run: python3 packaging/mac/check_app.py "dist/app/Sovereign AI Workforce.app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.signed && 'mac-app-signed' || 'mac-app-test' }}
+          path: |
+            dist/app/Sovereign-AI-Workforce.dmg
+            dist/app/Sovereign-AI-Workforce.zip
+          if-no-files-found: error
+          retention-days: 30

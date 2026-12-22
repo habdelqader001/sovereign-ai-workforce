@@ -1,0 +1,20 @@
+HALCYON FREIGHT LLC
+TAX INVOICE
+
+Invoice number : INV-1001
+Purchase order : PO-7711
+Invoice date   : 2026-07-08
+Payment due    : 2026-08-07
+Bill to        : Meridian Harbor Logistics FZ-LLC, Jebel Ali
+Currency       : AED
+
+Description                              Qty   Unit rate        Amount
+----------------------------------------------------------------------
+Linehaul transport (per pallet)           64      185.00     11,840.00
+Fuel surcharge (per shipment)              8      120.00        960.00
+----------------------------------------------------------------------
+Subtotal                                                     12,800.00
+VAT 5%                                                          640.00
+TOTAL DUE (AED)                                              13,440.00
+
+Payment terms: net 30 days.

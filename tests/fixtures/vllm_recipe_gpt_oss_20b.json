@@ -1,0 +1,139 @@
+{
+ "hf_id": "openai/gpt-oss-20b",
+ "meta": {
+  "title": "GPT-OSS 20B",
+  "slug": "gpt-oss-20b",
+  "provider": "OpenAI",
+  "description": "OpenAI's gpt-oss-20b \u2014 21B-total / 3.6B-active MoE reasoning model with native MXFP4 quant; supports GPU, XPU, and Xeon 6 CPU serving",
+  "date_added": "2025-08-05",
+  "date_updated": "2026-09-12",
+  "tasks": [
+   "text"
+  ],
+  "performance_headline": "21B/3.6B-A MoE reasoning model with native MXFP4 \u2014 runs on 16GB",
+  "related_recipes": [
+   "openai/gpt-oss-120b"
+  ],
+  "hardware": {
+   "h100": "verified",
+   "h200": "verified",
+   "b200": "verified",
+   "mi300x": "verified",
+   "mi325x": "verified",
+   "mi355x": "verified",
+   "arc_pro_b60": "verified",
+   "arc_pro_b70": "verified",
+   "xeon6": "verified"
+  }
+ },
+ "recommended_command": {
+  "hardware": "h200",
+  "strategy": "single_node_tp",
+  "variant": "default",
+  "hub": "huggingface",
+  "checkpoint_url": "https://huggingface.co/openai/gpt-oss-20b",
+  "node_count": 1,
+  "deploy_type": "single_node",
+  "env": {},
+  "docker_image": "vllm/vllm-openai:latest",
+  "command": "vllm serve openai/gpt-oss-20b \\\n  --tensor-parallel-size 1 \\\n  --tool-call-parser openai \\\n  --reasoning-parser openai_gptoss \\\n  --enable-auto-tool-choice",
+  "argv": [
+   "vllm",
+   "serve",
+   "openai/gpt-oss-20b",
+   "--tensor-parallel-size",
+   "1",
+   "--tool-call-parser",
+   "openai",
+   "--reasoning-parser",
+   "openai_gptoss",
+   "--enable-auto-tool-choice"
+  ],
+  "docker_command": "docker run --gpus all \\\n  --privileged --ipc=host -p 8000:8000 \\\n  -v ~/.cache/huggingface:/root/.cache/huggingface \\\n  vllm/vllm-openai:latest openai/gpt-oss-20b \\\n  --tensor-parallel-size 1 \\\n  --tool-call-parser openai \\\n  --reasoning-parser openai_gptoss \\\n  --enable-auto-tool-choice",
+  "docker_argv": [
+   "docker",
+   "run",
+   "--gpus",
+   "all",
+   "--privileged",
+   "--ipc=host",
+   "-p",
+   "8000:8000",
+   "-v",
+   "~/.cache/huggingface:/root/.cache/huggingface",
+   "vllm/vllm-openai:latest",
+   "openai/gpt-oss-20b",
+   "--tensor-parallel-size",
+   "1",
+   "--tool-call-parser",
+   "openai",
+   "--reasoning-parser",
+   "openai_gptoss",
+   "--enable-auto-tool-choice"
+  ],
+  "alternatives": {
+   "kv_store_centralized_mooncake": "/openai/gpt-oss-20b/strategies/kv_store_centralized_mooncake.json",
+   "kv_store_distributed_mooncake": "/openai/gpt-oss-20b/strategies/kv_store_distributed_mooncake.json"
+  },
+  "by_hardware": {
+   "h200": "/openai/gpt-oss-20b/hw/h200.json",
+   "h100": "/openai/gpt-oss-20b/hw/h100.json",
+   "b200": "/openai/gpt-oss-20b/hw/b200.json",
+   "mi300x": "/openai/gpt-oss-20b/hw/mi300x.json",
+   "mi325x": "/openai/gpt-oss-20b/hw/mi325x.json",
+   "mi355x": "/openai/gpt-oss-20b/hw/mi355x.json",
+   "xeon6": "/openai/gpt-oss-20b/hw/xeon6.json",
+   "arc_pro_b60": "/openai/gpt-oss-20b/hw/arc_pro_b60.json",
+   "arc_pro_b70": "/openai/gpt-oss-20b/hw/arc_pro_b70.json"
+  }
+ },
+ "model": {
+  "model_id": "openai/gpt-oss-20b",
+  "min_vllm_version": "0.10.1",
+  "architecture": "moe",
+  "parameter_count": "21B",
+  "active_parameters": "3.6B",
+  "context_length": 131072,
+  "base_args": [],
+  "base_env": {},
+  "install": {
+   "pip": {
+    "command": "uv venv\nsource .venv/bin/activate\nuv pip install -U vllm --torch-backend auto"
+   },
+   "docker": {
+    "command": "docker pull vllm/vllm-openai:latest"
+   }
+  }
+ },
+ "features": {
+  "tool_calling": {
+   "description": "OpenAI harmony tool-call and reasoning parsers with automatic tool choice",
+   "args": [
+    "--tool-call-parser",
+    "openai",
+    "--reasoning-parser",
+    "openai_gptoss",
+    "--enable-auto-tool-choice"
+   ]
+  },
+  "spec_decoding": {
+   "description": "Eagle3 speculative decoding with externally trained draft model; the served checkpoint is unchanged.",
+   "args": [
+    "--speculative-config",
+    "{\"model\": \"RedHatAI/gpt-oss-20b-speculator.eagle3\", \"num_speculative_tokens\": 3, \"method\": \"eagle3\"}"
+   ]
+  }
+ },
+ "opt_in_features": [
+  "spec_decoding"
+ ],
+ "source": {
+  "source": "vllm",
+  "repo": "vllm-project/vllm",
+  "ref": "main",
+  "sha": "0e10d76774d61b61ddbcdcb6d97d4317b2278b32",
+  "path": "recipes/models/openai/gpt-oss-20b.yaml",
+  "edit_url": "https://github.com/vllm-project/vllm/edit/main/recipes/models/openai/gpt-oss-20b.yaml",
+  "overlays": []
+ }
+}

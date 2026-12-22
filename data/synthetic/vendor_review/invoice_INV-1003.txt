@@ -1,0 +1,20 @@
+NORTHGATE COLD STORAGE
+TAX INVOICE
+
+Invoice number : INV-1003
+Purchase order : PO-7720
+Invoice date   : 2026-08-03
+Payment due    : 2026-09-02
+Bill to        : Meridian Harbor Logistics FZ-LLC, Jebel Ali
+Currency       : AED
+
+Description                              Qty   Unit rate        Amount
+----------------------------------------------------------------------
+Chilled storage (per pallet-day)         252       48.00     12,096.00
+Handling in/out (per pallet)              36       18.00        648.00
+----------------------------------------------------------------------
+Subtotal                                                     12,744.00
+VAT 5%                                                          637.20
+TOTAL DUE (AED)                                              13,381.20
+
+Payment terms: net 30 days.

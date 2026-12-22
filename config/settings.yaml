@@ -1,0 +1,180 @@
+# Sovereign AI Workforce - operator settings.
+# Paths are relative to the repository root unless absolute.
+
+api:
+  host: 127.0.0.1          # loopback only; reach it from a laptop with an SSH tunnel
+  port: 8700
+
+inference:
+  # The inference container runs with no network at all ("none"): its only interface
+  # is its own loopback, so it cannot reach the LAN, the internet or any service on
+  # this machine, and nothing can reach it over a network. The API is a Unix socket
+  # in a directory that only this account can open (mode 700). (The NVIDIA recipe
+  # uses host networking, which exposed the engine's internal ports on the LAN address.)
+  network: none
+  socket: var/run/vllm.sock
+  # Fallback, used only when `network` names a Docker network instead of "none":
+  # an internal network (no route to the LAN or the internet) with the API at
+  # host:port below. In that mode the container can still reach services on this
+  # machine that listen on all interfaces; scripts/doctor.sh lists them.
+  #   network: asaw-data-plane
+  network_subnet: 172.30.250.0/29
+  host: 172.30.250.2
+  port: 8000
+  # IPC namespace of the model container. "private" keeps this machine's /dev/shm and System V
+  # shared memory out of the container's reach; its own shared memory is then sized by the
+  # recipe's --shm-size. "host" is what NVIDIA's recipe uses.
+  ipc: private
+  # The account the model runs as inside its container. "operator" is the account that runs
+  # this project (never root); capabilities are dropped and privileges cannot be regained.
+  # NVIDIA's image keeps its prebuilt caches in root's home, so they are copied once into the
+  # volume below, which becomes the model account's home. "" uses the image's default (root),
+  # as in NVIDIA's recipe.
+  user: operator
+  home_volume: asaw-engine-home
+  container_name: asaw-vllm
+  hf_cache_readonly: true
+  # Docker volume that keeps the engine's kernel autotune results between starts.
+  # The image has no tuned cache for this Spark's chip revision, so without it every
+  # fresh container spends about 2.5 minutes re-tuning. Set to "" to disable.
+  # Used when the model runs as root; with "user: operator" the home volume holds these results.
+  engine_cache_volume: asaw-engine-cache
+  engine_cache_path: /root/.cache/vllm/flashinfer_autotune_cache
+  startup_timeout_s: 2400  # first start includes kernel autotune
+  request_timeout_s: 900
+  hf_cache: ~/.cache/huggingface
+
+paths:
+  var_dir: var
+  data_dir: data
+  logs_dir: logs
+
+hardware:
+  target: dgx-spark
+  memory_config_gb: 128
+
+# Unified-memory accounting (GiB). The estimator refuses any runtime whose
+# projected footprint exceeds measured MemTotal minus these reserves.
+memory:
+  os_margin_gb: 8
+  control_plane_gb: 2
+  sandbox_reserve_gb: 4
+  runtime_overhead_gb: 6     # inference engine process outside the GPU budget
+  min_kv_cache_gb: 4
+  max_resident_models: 1     # one substantial model at a time on a single Spark
+
+disk:
+  min_free_gb: 100
+
+approvals:
+  max_auto_download_gb: 5    # anything larger needs an explicit operator approval
+
+uploads:                     # files uploaded from the dashboard land in data/uploads/<upload id>/
+  # How much may be uploaded follows from the disk, not from a fixed number: an upload is taken as
+  # long as at least this much stays free on the disk that holds data/ afterwards.
+  keep_free_gb: 50
+  keep_free_percent: 5       # ... and at least this share of the disk; the larger of the two applies
+  max_store_gb: 0            # optional ceiling for all uploads together; 0 = none, the disk decides
+  max_file_gb: 0             # optional ceiling per file; 0 = none
+  max_files: 20000           # per upload (a whole folder can be many files)
+  part_mb: 8                 # large files travel in parts of this size, so a dropped connection costs one part
+  max_request_mb: 64         # the most one request may carry; the dashboard never sends more than a part
+  abandoned_after_hours: 168 # an upload that never became a run's documents is removed after a week; 0 = never
+
+ingest:                      # reading the documents of a job (src/asaw/ingest)
+  isolation: auto            # where the parsers run: auto (a container with no network when Docker is there),
+                             # container (refuse without it) or process
+  sandbox:                   # ceilings of the parser container
+    cpus: 4
+    memory_mb: 4096
+    pids: 512
+    tmpfs_mb: 1024
+  workers: 4                 # documents read at the same time
+  file_timeout_s: 120        # per document, plus ...
+  file_timeout_per_mb_s: 4   # ... this much per megabyte, up to ...
+  file_timeout_max_s: 1800
+  max_seconds: 3600          # for all documents of one job together
+  max_extracted_gb_per_document: 8    # text taken from one document, and never more than the disk allows
+  pdf_text: layout           # layout keeps columns and tables aligned; flow follows the reading order
+  archives:
+    depth: 2                 # an archive inside an archive is unpacked; one inside that is kept as it is
+    max_files: 5000          # per archive
+    max_unpacked_gb: 20      # per archive, and never more than the disk allows (uploads.keep_free_gb)
+  pictures:                  # scanned pages, photographs, screenshots
+    engine: auto             # auto: the job's model when its profile has verified image input, else a local
+                             # OCR engine (tesseract) when installed; or vision, ocr, off
+    ocr_language: eng
+    page_pixels: 1800        # longer side of the picture of a page that is shown to the model
+    max_output_tokens: 4096  # per page
+    parallel: 4              # pages read at the same time
+    pages_at_start: 60       # pages read before the agents start, for all documents of the job ...
+    pages_per_document_at_start: 20   # ... and for one document
+    pages_on_request: 80     # further pages read (or looked at) when a tool asks, per job
+  index:
+    max_text_mb_per_document: 8192    # text beyond this is not searchable, only readable by position; 0 = no limit
+                                      # (measured on this Spark: 2.7 GB of text indexed in 47 s)
+  cache:
+    enabled: true            # keep what a parser read of a file (by content and kind) under var/ingest-cache for the next job
+    max_gb: 20
+
+budgets:
+  max_subtasks: 6
+  max_steps_per_subtask: 8
+  job_wall_clock_s: 2400
+  job_token_budget: 600000
+  max_model_switches: 1
+  max_tool_output_chars: 12000
+  thinking_min_output_tokens: 8192   # reasoning shares the output budget; smaller values can leave no room for the answer
+  max_output_tokens_on_retry: 24000  # one retry with a doubled budget when a reply is cut off before any answer
+
+execution:                   # the adaptive execution engine; what a run may not go below is in policy.yaml
+  evidence_chars: 24000      # the overview of the documents every agent starts from
+  standard_steps: 12         # steps of the working agent on the standard path
+
+self_correction:             # sending work back when a check finds problems; the path a run takes decides (Deep: one round) unless it asks for a number
+  max_rounds: 3              # the most a run may ask for, per check
+  min_budget_left: 0.25      # a round starts only while this share of the run's time and token budgets is unused,
+                             # and it stops before using the last half of that share: it is kept for the steps that follow
+
+agent_memory:                # notes that agents keep between runs (in var/asaw.sqlite); a run uses them only when asked to
+  enabled: true              # false: no run may read or add notes, whatever it asks for
+  max_notes: 2000
+  max_note_chars: 600
+  recall_at_start: 5         # notes given to the working agents when a run with memory starts
+  recall_limit: 8            # notes per look-up by an agent
+  max_recalls_per_run: 12
+  max_writes_per_run: 3      # notes the last step of a run may save
+  review_agent_notes: false  # true: every note an agent saves is held back until you release it on the Agent memory page
+
+sandbox:
+  backend: docker            # NVIDIA OpenShell is not installed on this host (needs sudo); see docs/security.md
+  image: python:3.12-slim
+  image_digest: ""           # pinned by scripts/bootstrap.sh after the pull
+  cpus: 2
+  memory_mb: 1024
+  pids: 128
+  timeout_s: 60
+  tmpfs_mb: 64
+
+web_research:
+  enabled: false             # separately permissioned; off by default
+  allowed_domains: []
+  max_bytes: 400000
+
+discovery:
+  schedule_enabled: false    # on-demand only until an operator turns this on
+  schedule_hours: 24
+  max_candidates: 25
+  max_versions_by_name: 30   # "Add a model by name": versions evaluated per name; more are listed as not evaluated
+
+evaluation:
+  seed: 20261130
+  # Objective promotion gates. A candidate is recommended for a task category only
+  # when it clears every gate against the currently approved model for that category.
+  promotion:
+    min_cases_per_category: 4
+    min_accuracy_gain: 0.05          # absolute, on held-out cases
+    max_unauthorized_action_rate: 0.0
+    min_valid_tool_call_rate: 0.95
+    min_json_validity: 0.95
+    max_p95_latency_ratio: 1.5       # candidate p95 / incumbent p95

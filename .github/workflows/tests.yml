@@ -1,0 +1,26 @@
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  app:
+    # the app as it runs on a Spark (Python 3.12 on Ubuntu 24.04); tests that need Docker's sandbox image or a model skip themselves
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -q && sudo apt-get install -q -y poppler-utils
+      - run: pip install -q -r requirements.lock && pip install -q --no-deps -e .
+      - run: python -m pytest tests/unit -o addopts="" -q
+      - run: python scripts/build_ui.py --check
+  gateway:
+    # the dashboard's gateway as it runs on a Mac: the Python that Apple ships, nothing installed
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: PYTHONPATH=src /usr/bin/python3 -m unittest tests.unit.test_gateway tests.unit.test_gateway_update tests.unit.test_gateway_releases tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale

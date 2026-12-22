@@ -1,0 +1,88 @@
+/* ---------- connect to a Spark (shown when the local gateway serves the page) ---------- */
+.connect-card { width: min(34rem, 100%); }
+.connect-card .btn { width: auto; height: var(--control-h); }
+.connect-card .btn.sm { height: var(--control-h-sm); }
+.connect-card .callout-body > p + p { margin-top: 0.375rem; }
+.connect-actions { gap: var(--sp-2); }
+.spark-list { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: var(--r-3); background: var(--surface-2); overflow: hidden; }
+.spark-item { display: flex; align-items: center; gap: var(--sp-1); padding-right: 0.375rem; border-bottom: 1px solid var(--line); }
+.spark-item:last-child { border-bottom: 0; }
+.spark-row { flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; column-gap: var(--sp-3); min-width: 0; min-height: 3.25rem; padding: 0.5rem 0.5rem 0.5rem 0.75rem; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background var(--dur-1) var(--ease); }
+.spark-row:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.spark-row[aria-disabled="true"] { cursor: default; }
+.spark-row[aria-disabled="true"] .spark-name, .spark-row[aria-disabled="true"] .spark-icon { color: var(--text-3); }
+.spark-icon { display: grid; place-items: center; flex: none; width: 2rem; height: 2rem; border-radius: var(--r-2); background: var(--accent-soft); color: var(--accent); }
+.spark-row[aria-disabled="true"] .spark-icon { background: var(--track); }
+.spark-text { display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; }
+.spark-name { color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.spark-sub { color: var(--text-3); font-size: var(--fs-xs); }
+.spark-go { flex: none; color: var(--text-3); }
+.gw-steps { display: flex; flex-direction: column; gap: 0.625rem; }
+.gw-steps > li { display: flex; align-items: flex-start; gap: var(--sp-3); color: var(--text-3); font-size: var(--fs-sm); }
+.gw-steps > li > .ic { flex: none; margin-top: 0.15rem; }
+.gw-steps > li.done { color: var(--text-2); }
+.gw-steps > li.done > .ic { color: var(--ok); }
+.gw-steps > li.current { color: var(--text); }
+.gw-steps > li.current > .ic { color: var(--accent); }
+.break { overflow-wrap: anywhere; }
+/* phones: the state moves under the name, so the details keep the full width */
+@media (max-width: 30rem) {
+  .spark-row { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0.25rem; }
+  .spark-row > .st { grid-column: 2; grid-row: 2; justify-self: start; }
+  .spark-row > .spark-go { grid-column: 3; grid-row: 1 / span 2; }
+  .spark-icon { align-self: start; }
+}
+.gw-steps { list-style: none; padding: 0; }
+.row.end { justify-content: flex-end; }
+.connect-card .row.nowrap > input { flex: 1; min-width: 0; }
+/* a Spark without the app: the plan of an installation, and its output while it runs */
+.sub-label { color: var(--text-2); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
+.plan-steps { display: flex; flex-direction: column; gap: 0.5rem; margin: 0; padding-left: 1.25rem; }
+.plan-steps > li { padding-left: 0.125rem; }
+.plan-steps > li > strong { display: block; font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text); }
+.plan-steps > li > .small { display: block; color: var(--text-2); }
+.check-list { display: flex; flex-direction: column; gap: 0.375rem; list-style: none; padding: 0; }
+.check-list > li { display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); align-items: start; column-gap: var(--sp-2); }
+.check-list > li > .st { justify-self: start; }
+.logtail { max-height: 11rem; font-size: var(--fs-xs); line-height: 1.5; }
+.connect-card .logtail { max-width: 100%; }
+.cmd-row { align-items: flex-start; gap: var(--sp-2); }
+.cmd-row > .cmd { flex: 1; min-width: 0; max-height: 8rem; font-size: var(--fs-xs); }
+.connect-card .field-hint .code { overflow-wrap: anywhere; }
+.connect-card .row.end.wrap { flex-wrap: wrap; row-gap: var(--sp-2); }
+@media (max-width: 30rem) { .check-list > li { grid-template-columns: 1fr; row-gap: 0.125rem; } }
+/* updating the app on a Spark: the files that change */
+.upd-files { display: flex; flex-direction: column; gap: 0.375rem; margin: 0; padding: 0; list-style: none; }
+.upd-files > li { display: grid; grid-template-columns: 5.75rem minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--sp-3); }
+.upd-files > li > .st { justify-self: start; }
+.upd-files .upd-name { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-2); min-width: 0; }
+.upd-files .upd-size { justify-self: end; white-space: nowrap; }
+@media (max-width: 30rem) { .upd-files > li { grid-template-columns: 1fr; row-gap: 0.125rem; } .upd-files .upd-size { justify-self: start; } }
+
+/* ---------- Software updates: one calm status, one action; the rest is a step away ---------- */
+dialog.dlg.sw-dlg { width: min(27rem, calc(100vw - 2rem)); }
+.sw { display: flex; flex-direction: column; gap: var(--sp-3); padding-bottom: var(--sp-2); }
+.sw-hero { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: var(--sp-4) 0 var(--sp-3); text-align: center; }
+.sw-hero h3 { margin-top: var(--sp-3); font-size: 1.25rem; font-weight: var(--fw-strong); letter-spacing: -0.015em; }
+.sw-hero p { color: var(--text-2); font-size: var(--fs-sm); }
+.sw-mark { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 999px; background: var(--surface-2); color: var(--text-2); }
+.sw-mark > .ic { width: 1.5rem; height: 1.5rem; }
+.sw-hero.s-ok .sw-mark { background: var(--ok-soft); color: var(--ok); }
+.sw-hero.s-info .sw-mark, .sw-hero.s-run .sw-mark { background: var(--accent-soft); color: var(--accent); }
+.sw-hero.s-warn .sw-mark { background: var(--warn-soft); color: var(--warn); }
+.sw-hero.s-bad .sw-mark { background: var(--bad-soft); color: var(--bad); }
+.btn.block { width: 100%; justify-content: center; height: 2.5rem; font-size: var(--fs-sm); }
+.sw-note { color: var(--text-3); font-size: var(--fs-xs); text-align: center; }
+.sw-links { display: flex; justify-content: center; gap: var(--sp-5); padding-top: var(--sp-2); font-size: var(--fs-sm); }
+.sw-back { display: inline-flex; align-items: center; gap: 0.375rem; align-self: flex-start; font-size: var(--fs-sm); }
+.ic.flip { transform: scaleX(-1); }
+.sw-parts { align-self: center; }
+.sw-list { display: flex; flex-direction: column; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.sw-item { display: flex; flex-direction: column; gap: 0.25rem; padding: var(--sp-3) 0; border-bottom: 1px solid var(--line); }
+.sw-item-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); min-height: 2.25rem; }
+.sw-item-head strong { font-size: var(--fs-md, 0.9375rem); }
+.sw-sync { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.sw-sync-title { font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.progress { height: 0.375rem; border-radius: 999px; background: var(--track); overflow: hidden; }
+.progress > span { display: block; height: 100%; border-radius: inherit; background: var(--accent-solid); transition: width var(--dur-3) var(--ease); }
+@media (prefers-reduced-motion: reduce) { .progress > span { transition: none; } }

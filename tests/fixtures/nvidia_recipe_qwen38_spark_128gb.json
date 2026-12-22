@@ -1,0 +1,60 @@
+{
+ "id": "qwen/qwen3.8-27b/dgx-spark/linux/vllm/128gb/nvfp4",
+ "hardware": "dgx-spark",
+ "platform": {
+  "os": "linux",
+  "execution": "container"
+ },
+ "backend": "vllm",
+ "backend_version": "0.31.0+88641915.nv26.10.73893335",
+ "backend_min_version": null,
+ "min_vidmem_gb": 128,
+ "precision": "nvfp4",
+ "variant": null,
+ "status": "optimized",
+ "prerequisites": [],
+ "limitations": [
+  "The image is the public NGC vLLM 26.10.pre1 release (vLLM 0.31.0 with NVIDIA patches). It includes the SM12x NVFP4 dynamic linear backend (`nvfp4_dynamic`, vllm#54614), `unquantized_linear_backend` (vllm#59021), the cuDNN BF16 GEMM backend and its warmup (vllm#59025, vllm#59244) and the DFlash sliding-window draft block fix (vllm#60252), plus prebuilt kernel and autotune caches under `/root/.cache` (mount only `~/.cache/huggingface` as shown; mounting over all of `/root/.cache` hides them).",
+  "Prefix caching (on by default) depends on vllm#60252. Without it, every prefix-cache hit with the DFlash2 drafter returns corrupted text (vllm#60174), so do not run this command on an image that lacks the fix.",
+  "Validated with image input enabled on SPEED-Bench coding (concurrency 1, 8K output), the Artificial Analysis AgentPerf-Local default replay (168 multi-turn agentic turns, prefix caching on), a prefix-cache-hit correctness check and a single-image chat request.",
+  "`--gpu-memory-utilization` is 0.60 on purpose: at 0.85 the node hung during startup autotune, and 0.70 took nodes down on some runs."
+ ],
+ "checkpoint": {
+  "target": "https://huggingface.co/nvidia/Qwen3.8-27B-NVFP4",
+  "target_label": "nvidia/Qwen3.8-27B-NVFP4",
+  "draft": "https://huggingface.co/z-lab/Qwen3.8-27B-DFlash2",
+  "draft_label": "z-lab/Qwen3.8-27B-DFlash2"
+ },
+ "security": "Evaluation configuration only. Host networking exposes vLLM on host interfaces; use a firewall or reverse proxy, a scoped read-only HF token, and an isolated cache. For production, pin tested image, model, and code revisions.",
+ "topology": {
+  "summary": "1\u00d7 DGX Spark",
+  "gpu_count": 1,
+  "node_count": 1,
+  "tensor_parallel_size": null
+ },
+ "runtime": {
+  "kind": "container",
+  "label": "Container (NGC)",
+  "image": "nvcr.io/nvidia/vllm:26.10.pre1-py3",
+  "image_url": "https://catalog.ngc.nvidia.com/orgs/nvidia/containers/vllm",
+  "setup_label": "Start container",
+  "setup_target": "single-node",
+  "setup_instructions": "Set `HF_TOKEN` in the host environment. The image is public on NGC, so no registry login is needed; if `docker pull` fails with `unauthorized`, clear a stale login with `docker logout nvcr.io`.",
+  "setup_command": "docker run --rm -it \\\n  --gpus all \\\n  --ipc host \\\n  --network host \\\n  --shm-size=16g \\\n  --ulimit memlock=-1 \\\n  --ulimit stack=67108864 \\\n  -e HF_TOKEN=$HF_TOKEN \\\n  -v ~/.cache/huggingface:/root/.cache/huggingface \\\n  --entrypoint /bin/bash \\\n  nvcr.io/nvidia/vllm:26.10.pre1-py3"
+ },
+ "serve": {
+  "label": "Launch",
+  "target": "single-node",
+  "instructions": null,
+  "command": "vllm serve nvidia/Qwen3.8-27B-NVFP4 \\\n  --host 0.0.0.0 \\\n  --port 8000 \\\n  --kv-cache-dtype fp8 \\\n  --max-model-len 262144 \\\n  --max-num-seqs 8 \\\n  --async-scheduling \\\n  --enable-flashinfer-autotune \\\n  --gpu-memory-utilization 0.60 \\\n  --kernel-config '{\"linear_backend\":\"nvfp4_dynamic\",\"nvfp4_dynamic_max_tokens\":16,\"unquantized_linear_backend\":\"flashinfer_cudnn\",\"linear_backend_per_quant\":{\"fp8_w8a8\":\"cutlass\"}}' \\\n  --speculative-config '{\"method\":\"dflash\",\"model\":\"z-lab/Qwen3.8-27B-DFlash2\",\"num_speculative_tokens\":7,\"draft_sample_method\":\"probabilistic\",\"rejection_sample_method\":\"standard\"}' \\\n  --compilation-config '{\"pass_config\":{\"fuse_act_quant\":true},\"max_cudagraph_capture_size\":64}' \\\n  --reasoning-parser qwen3 \\\n  --tool-call-parser qwen3_xml \\\n  --enable-auto-tool-choice",
+  "port": 8000,
+  "api_model": "nvidia/Qwen3.8-27B-NVFP4"
+ },
+ "launch": null,
+ "sampling": null,
+ "notes": "For text-only use, add `--language-model-only` to the vLLM command: the vision encoder is not loaded, which shortens startup and frees its memory, and multimodal inputs are rejected.",
+ "clients": {
+  "shell": "curl http://localhost:8000/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\": \"nvidia/Qwen3.8-27B-NVFP4\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'",
+  "python": "from openai import OpenAI\n\nclient = OpenAI(base_url=\"http://localhost:8000/v1\", api_key=\"EMPTY\")\nresp = client.chat.completions.create(\n    model=\"nvidia/Qwen3.8-27B-NVFP4\",\n    messages=[{\"role\": \"user\", \"content\": \"Hello\"}],\n)\nprint(resp.choices[0].message.content)"
+ }
+}

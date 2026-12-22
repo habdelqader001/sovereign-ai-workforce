@@ -1,0 +1,24 @@
+# Initial shortlist from the project brief. These are candidates to verify live,
+# not assumptions about what works. `intended_role` is advisory until benchmarks exist.
+
+candidates:
+  - model_id: nvidia/Qwen3.8-27B-NVFP4
+    intended_role: planner
+    priority: baseline
+    note: First proven serving baseline via NVIDIA's DGX Spark vLLM recipe.
+  - model_id: thinkingmachines/Inkling-2-Mini
+    intended_role: multimodal
+    priority: evaluate_after_baseline
+    note: General planner / multimodal agent candidate.
+  - model_id: nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB
+    intended_role: executor
+    priority: evaluate_after_baseline
+    note: Tool-using execution agent candidate.
+  - model_id: prism-ml/Ternary-Bonsai-2.5-27B-GGUF
+    intended_role: extractor
+    priority: experiment_only
+    note: Compressed SLM-style worker; packing must match the llama.cpp variant.
+  - model_id: nvidia/Qwen3.8-Flash-Next-FP4-Local
+    intended_role: planner
+    priority: heavy_optional
+    note: Heavy profile; only if measured memory headroom suffices.

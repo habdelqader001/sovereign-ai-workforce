@@ -1,0 +1,6 @@
+invoice_number,paid_date,amount_aed,method
+INV-1001,2026-08-05,13440.00,bank transfer
+INV-1002,2026-08-12,5229.00,bank transfer
+INV-1003,2026-09-01,13381.20,bank transfer
+INV-1005,2026-09-28,4236.75,bank transfer
+INV-1006,2026-10-05,5229.00,bank transfer

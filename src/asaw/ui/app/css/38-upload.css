@@ -1,0 +1,26 @@
+/* ---------- documents of a new run: drop zone and the list of chosen files ---------- */
+fieldset.bare { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; margin: 0; padding: 0; border: 0; }
+fieldset.bare:disabled { opacity: 0.7; }
+.field-label { color: var(--text); font-size: var(--fs-sm); font-weight: var(--fw-medium); }
+.dropzone { display: flex; align-items: center; gap: var(--sp-3); padding: 0.75rem 0.875rem; border: 1px dashed var(--line-3); border-radius: var(--r-3); background: var(--surface-2); color: var(--text-2); font-size: var(--fs-sm); transition: border-color var(--dur-1) var(--ease), background var(--dur-1) var(--ease); }
+.dropzone > .ic { flex: none; color: var(--text-3); }
+.dropzone.over { border-color: var(--accent); border-style: solid; background: var(--accent-soft); }
+.dropzone.over > .ic { color: var(--accent); }
+.dropzone .btn { margin-left: 0.25rem; vertical-align: baseline; }
+.file-list { display: flex; flex-direction: column; max-height: 13.5rem; overflow: auto; border: 1px solid var(--line-2); border-radius: var(--r-3); }
+/* flex: none, so that a long list scrolls inside its box instead of squeezing every row */
+.file-list > li { display: flex; flex: none; align-items: center; gap: var(--sp-3); min-height: 2.25rem; min-width: 0; padding: 0.25rem 0.375rem 0.25rem 0.75rem; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.file-list > li:last-child { border-bottom: 0; }
+.file-list > li > .ic, .file-list > li > .st, .file-list > li > .iconbtn { flex: none; }
+.file-name { display: flex; flex-direction: column; min-width: 0; color: var(--text); }
+.file-list > li.bad .file-name > .trunc { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--line-3); }
+/* phones: name and remove button on one line, size and state under the name */
+@media (max-width: 30rem) {
+  .dropzone { align-items: flex-start; }
+  .file-list > li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--sp-2); align-items: center; padding-top: 0.375rem; padding-bottom: 0.375rem; }
+  .file-list > li > .ic { grid-column: 1; grid-row: 1; }
+  .file-list > li > .file-name { grid-column: 2; grid-row: 1; }
+  .file-list > li > .iconbtn { grid-column: 3; grid-row: 1; }
+  .file-list > li > .num { grid-column: 2; grid-row: 2; }
+  .file-list > li > .st { grid-column: 2 / span 2; grid-row: 3; }
+}

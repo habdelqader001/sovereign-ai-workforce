@@ -1,0 +1,93 @@
+# Control-plane fetch policy. Only these hosts are ever contacted, over HTTPS,
+# for read-only documentation and metadata. No task data is ever sent to them.
+
+fetch_allowlist:
+  - huggingface.co
+  - raw.githubusercontent.com
+  - api.github.com
+  - build.nvidia.com
+  - nvidia.github.io
+  - docs.nvidia.com
+  - docs.vllm.ai
+  - recipes.vllm.ai
+  - docs.sglang.io
+  - qwen.readthedocs.io
+
+# Redirect targets that are acceptable for Hugging Face file resolution.
+redirect_allowlist:
+  - .huggingface.co
+  - .hf.co
+
+# Publisher trust tiers used for ranking and risk notes.
+publishers:
+  official:        # model developers / hardware vendor publishing their own checkpoints
+    - nvidia
+    - Qwen
+    - thinkingmachines
+    - google
+    - meta-llama
+    - mistralai
+    - microsoft
+    - deepseek-ai
+    - openai
+    - ibm-granite
+  known_third_party:   # reviewed case by case; never auto-promoted
+    - prism-ml
+    - z-lab
+    - unsloth
+    - bartowski
+
+# Container registries / namespaces considered official for inference runtimes.
+container_trust:
+  official:
+    - nvcr.io/nvidia/
+    - vllm/vllm-openai
+    - ghcr.io/ggml-org/llama.cpp
+  community:
+    - eugr/
+
+# NVIDIA's recipe registry (pinned to a commit at fetch time).
+nvidia_recipes:
+  repo: NVIDIA/local-ai-inference-recipes
+  branch: main
+  catalog: catalog.json
+
+# vLLM's own recipe collection: looked in when NVIDIA has no recipe for a checkpoint.
+vllm_recipes:
+  url: https://recipes.vllm.ai
+
+# Searched only after the approver said yes, when neither of the two above has a recipe. Besides these
+# forums (Discourse sites with a public search) it reads Hugging Face and GitHub. Only the model's name
+# is sent. `spark: true`: the forum is about NVIDIA's own hardware.
+recipe_search:
+  forums:
+    - {host: forums.developer.nvidia.com, name: NVIDIA developer forum, spark: true}
+    - {host: discuss.vllm.ai, name: vLLM forum}
+
+# NVIDIA DGX Spark playbook pages (markdown renditions).
+nvidia_playbooks:
+  - https://build.nvidia.com/spark/vllm.md
+  - https://build.nvidia.com/spark/vllm/advanced.md
+  - https://build.nvidia.com/spark/vllm/intermediate.md
+  - https://build.nvidia.com/spark/vllm/troubleshooting.md
+
+# Backend documentation, fetched at the tag matching the recipe's backend version.
+backend_docs:
+  vllm:
+    repo: vllm-project/vllm
+    tag_template: "v{version}"
+    files:
+      - docs/features/tool_calling.md
+      - docs/features/reasoning_outputs.md
+      - docs/features/structured_outputs.md
+  llamacpp:
+    repo: ggml-org/llama.cpp
+    tag_template: master
+    files:
+      - docs/function-calling.md
+      - tools/server/README.md
+
+# Developer cookbooks that are not linked from a model card but named in the brief.
+developer_cookbooks:
+  thinkingmachines:
+    - https://raw.githubusercontent.com/thinking-machines-lab/tinker-cookbook/main/README.md

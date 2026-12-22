@@ -1,0 +1,160 @@
+/* Design tokens. Every colour, size, radius, shadow and duration used by the page is named here.
+   Dark is the default; [data-theme="light"] swaps the palette and nothing else. */
+:root {
+  color-scheme: dark;
+
+  /* graphite neutrals: canvas -> surfaces -> overlays, each one small step lighter */
+  --bg: #0b0c0e;
+  --bg-side: #0e0f11;
+  --surface: #121316;
+  --surface-2: #17181c;
+  --surface-3: #1e2025;
+  --overlay: #191b1f;
+  --line: #1f2126;
+  --line-2: #2a2d34;
+  --line-3: #3b3f48;
+  --text: #ecedef;
+  --text-2: #a9acb5;
+  --text-3: #878b96;
+  --text-on-accent: #ffffff;
+
+  /* one restrained accent (iris) */
+  --accent: #8d9aff;
+  --accent-solid: #4f5bd8;
+  --accent-solid-h: #5c68e4;
+  --accent-soft: rgba(129, 142, 255, 0.13);
+  --accent-line: rgba(129, 142, 255, 0.42);
+  --focus: #9ba7ff;
+
+  /* semantic colours: used for status only, always next to a shape and a word */
+  --ok: #4dc48b;
+  --ok-soft: rgba(77, 196, 139, 0.12);
+  --warn: #e3a64f;
+  --warn-soft: rgba(227, 166, 79, 0.13);
+  --bad: #f2727c;
+  --bad-soft: rgba(242, 114, 124, 0.13);
+  --serious: #ee915f;
+  --serious-soft: rgba(238, 145, 95, 0.13);
+  --info: #70b0ff;
+  --info-soft: rgba(112, 176, 255, 0.12);
+  --idle: #8a8e99;
+  --idle-soft: rgba(138, 142, 153, 0.12);
+
+  /* data marks (meters, bars, sparklines, graph edges) */
+  --mark: #7f8cf5;
+  --mark-2: #4a4f5c;
+  --track: #22242a;
+  --edge: #3d414b;
+  --grid-dot: rgba(255, 255, 255, 0.045);
+  --scrim: rgba(4, 5, 7, 0.62);
+  --sel: rgba(129, 142, 255, 0.10);
+  --hover: rgba(255, 255, 255, 0.04);
+  --press: rgba(255, 255, 255, 0.07);
+
+  /* type */
+  --font: "Inter Variable", "Inter", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Geist Mono", "JetBrains Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --fs-xs: 0.75rem;      /* 12: labels, meta */
+  --fs-sm: 0.8125rem;    /* 13: secondary text, table cells */
+  --fs-md: 0.875rem;     /* 14: body */
+  --fs-lg: 1rem;         /* 16: section titles */
+  --fs-xl: 1.5rem;       /* 24: page titles */
+  --fs-2xl: 1.75rem;     /* 28: the few headline figures */
+  --lh: 1.5;
+  --lh-tight: 1.3;
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-strong: 600;
+
+  /* space (4px grid) */
+  --sp-1: 0.25rem;
+  --sp-2: 0.5rem;
+  --sp-3: 0.75rem;
+  --sp-4: 1rem;
+  --sp-5: 1.25rem;
+  --sp-6: 1.5rem;
+  --sp-8: 2rem;
+  --sp-10: 2.5rem;
+  --sp-12: 3rem;
+
+  /* shape */
+  --r-1: 4px;
+  --r-2: 6px;
+  --r-3: 8px;
+  --r-4: 12px;
+  --r-pill: 999px;
+
+  /* elevation */
+  --shadow-pop: 0 0 0 1px var(--line-2), 0 10px 30px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-dialog: 0 0 0 1px var(--line-2), 0 24px 70px rgba(0, 0, 0, 0.6);
+  --shadow-node: 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  /* motion */
+  --dur-1: 120ms;
+  --dur-2: 170ms;
+  --dur-3: 220ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  /* layout */
+  --side-w: 15rem;
+  --side-w-min: 3.25rem;
+  --top-h: 3rem;
+  --insp-w: 30rem;
+  --control-h: 2rem;
+  --control-h-sm: 1.625rem;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f6f7;
+  --bg-side: #efeff1;
+  --surface: #ffffff;
+  --surface-2: #f5f5f7;
+  --surface-3: #ececef;
+  --overlay: #ffffff;
+  --line: #e7e7eb;
+  --line-2: #d6d7dd;
+  --line-3: #b7b9c3;
+  --text: #16171b;
+  --text-2: #4d505a;
+  --text-3: #696d78;
+  --text-on-accent: #ffffff;
+
+  --accent: #3f4bc4;
+  --accent-solid: #4955d4;
+  --accent-solid-h: #3d49c4;
+  --accent-soft: rgba(73, 85, 212, 0.09);
+  --accent-line: rgba(73, 85, 212, 0.38);
+  --focus: #4955d4;
+
+  --ok: #177a4d;
+  --ok-soft: rgba(23, 122, 77, 0.09);
+  --warn: #946000;
+  --warn-soft: rgba(148, 96, 0, 0.10);
+  --bad: #c03540;
+  --bad-soft: rgba(192, 53, 64, 0.08);
+  --serious: #ad4f17;
+  --serious-soft: rgba(173, 79, 23, 0.09);
+  --info: #1c69bb;
+  --info-soft: rgba(28, 105, 187, 0.08);
+  --idle: #696d78;
+  --idle-soft: rgba(105, 109, 120, 0.10);
+
+  --mark: #5661d8;
+  --mark-2: #b9bbc6;
+  --track: #e6e7eb;
+  --edge: #b5b8c2;
+  --grid-dot: rgba(10, 12, 20, 0.07);
+  --scrim: rgba(22, 23, 27, 0.32);
+  --sel: rgba(73, 85, 212, 0.07);
+  --hover: rgba(10, 12, 20, 0.04);
+  --press: rgba(10, 12, 20, 0.07);
+
+  --shadow-pop: 0 0 0 1px var(--line-2), 0 10px 28px rgba(20, 22, 30, 0.14), 0 2px 6px rgba(20, 22, 30, 0.06);
+  --shadow-dialog: 0 0 0 1px var(--line-2), 0 24px 64px rgba(20, 22, 30, 0.22);
+  --shadow-node: 0 1px 2px rgba(20, 22, 30, 0.07);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+}

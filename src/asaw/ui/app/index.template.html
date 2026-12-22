@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- This page may only talk to its own origin: no CDNs, fonts, images or analytics. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark light">
+<title>Sovereign AI Workforce</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='1.5' y='1.5' width='21' height='21' rx='6' fill='%234f5bd8'/%3E%3Cpath d='M12 8.6v3.1M12 11.7l-3.7 3.5M12 11.7l3.7 3.5' stroke='%23fff' stroke-width='1.6' stroke-linecap='round' fill='none'/%3E%3Ccircle cx='12' cy='7.6' r='1.9' fill='%23fff'/%3E%3Ccircle cx='7.8' cy='16' r='1.9' fill='%23fff'/%3E%3Ccircle cx='16.2' cy='16' r='1.9' fill='%23fff'/%3E%3C/svg%3E">
+<!--{{BANNER}}-->
+<script>
+/* Apply the saved appearance before the first paint. Dark is the default. */
+(function () {
+  var t = "dark";
+  try { t = localStorage.getItem("asaw.theme") || "dark"; } catch (_) { /* storage unavailable */ }
+  if (t === "system") t = window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");
+})();
+</script>
+<style>
+/*{{CSS}}*/
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+
+<div class="app" id="app" hidden>
+  <aside class="side" id="side" aria-label="Primary">
+    <div class="side-top">
+      <a class="brand" id="brand" href="#overview" aria-label="Sovereign AI Workforce, go to overview">
+        <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.500" y="1.500" width="21" height="21" rx="6" fill="var(--accent-solid)"/><path d="M12 8.600v3.100M12 11.700l-3.700 3.500M12 11.700l3.700 3.500" stroke="#fff" stroke-width="1.600" stroke-linecap="round" fill="none"/><circle cx="12" cy="7.600" r="1.900" fill="#fff"/><circle cx="7.800" cy="16" r="1.900" fill="#fff"/><circle cx="16.200" cy="16" r="1.900" fill="#fff"/></svg>
+        <span class="brand-name">Sovereign AI Workforce</span>
+      </a>
+    </div>
+    <nav class="nav" id="nav" aria-label="Views"></nav>
+    <div class="side-foot" id="side-foot"></div>
+  </aside>
+
+  <div class="frame">
+    <header class="top" id="top">
+      <button type="button" class="iconbtn" id="btn-side" aria-label="Toggle sidebar" aria-controls="side"></button>
+      <ol class="crumbs" id="crumbs" aria-label="Breadcrumb"></ol>
+      <div class="top-right" id="top-right"></div>
+    </header>
+    <div class="work" id="work">
+      <main class="main" id="main" tabindex="-1"><div id="views"></div></main>
+      <aside class="insp" id="inspector" aria-label="Details" hidden></aside>
+    </div>
+  </div>
+</div>
+
+<section class="auth" id="auth" aria-labelledby="auth-title" hidden>
+  <div class="auth-card">
+    <div class="auth-brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.500" y="1.500" width="21" height="21" rx="6" fill="var(--accent-solid)"/><path d="M12 8.600v3.100M12 11.700l-3.700 3.500M12 11.700l3.700 3.500" stroke="#fff" stroke-width="1.600" stroke-linecap="round" fill="none"/><circle cx="12" cy="7.600" r="1.900" fill="#fff"/><circle cx="7.800" cy="16" r="1.900" fill="#fff"/><circle cx="16.200" cy="16" r="1.900" fill="#fff"/></svg>
+      <div class="stack">
+        <h1 id="auth-title">Sovereign AI Workforce</h1>
+        <p class="small muted">Local control plane</p>
+      </div>
+    </div>
+    <p id="auth-note" class="callout" role="status" hidden></p>
+    <form id="auth-form" novalidate>
+      <div class="field">
+        <label for="auth-token">API token</label>
+        <input id="auth-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-describedby="auth-help auth-msg">
+      </div>
+      <p id="auth-msg" class="form-msg" role="alert"></p>
+      <button type="submit" class="btn primary" id="auth-submit">Continue</button>
+    </form>
+    <p class="auth-foot" id="auth-help"><svg class="ic sm" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg><span>The token is kept only in this browser tab's session storage and is removed when you sign out or close the tab. This page talks only to its own server.</span></p>
+  </div>
+</section>
+
+<section class="auth" id="connect" aria-labelledby="connect-title" hidden>
+  <div class="auth-card connect-card">
+    <div class="auth-brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="1.500" y="1.500" width="21" height="21" rx="6" fill="var(--accent-solid)"/><path d="M12 8.600v3.100M12 11.700l-3.700 3.500M12 11.700l3.700 3.500" stroke="#fff" stroke-width="1.600" stroke-linecap="round" fill="none"/><circle cx="12" cy="7.600" r="1.900" fill="#fff"/><circle cx="7.800" cy="16" r="1.900" fill="#fff"/><circle cx="16.200" cy="16" r="1.900" fill="#fff"/></svg>
+      <div class="stack">
+        <h1 id="connect-title" tabindex="-1">Sovereign AI Workforce</h1>
+        <p class="small muted" id="connect-sub" role="status">Connect to a DGX Spark</p>
+      </div>
+    </div>
+    <div class="stack g4" id="connect-body"></div>
+    <p class="auth-foot"><svg class="ic sm" aria-hidden="true" focusable="false"><use href="#i-lock"/></svg><span id="connect-foot"></span></p>
+  </div>
+</section>
+
+<noscript><p style="padding:1rem">This dashboard needs JavaScript. Nothing is loaded from other sites.</p></noscript>
+
+<div class="toasts" id="toasts">
+  <div id="live-status" role="status" aria-live="polite"></div>
+  <div id="live-alert" role="alert"></div>
+</div>
+<div class="tooltip" id="tooltip" role="tooltip" hidden></div>
+
+<!--{{ICONS}}-->
+
+<script>
+/*{{JS}}*/
+</script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Whose releases this dashboard installs: one line per signing key, in the format of ssh-keygen's
+# "allowed signers" file. scripts/make_release.py keygen writes the line. Without one, no release is accepted.
+releases@sovereign-ai-workforce namespaces="asaw-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIN357r6ESHvXpdQ78bOUEExUkyI10fxRw/WuNec8kwZW

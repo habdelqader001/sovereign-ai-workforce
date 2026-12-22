@@ -1,0 +1,20 @@
+BRIGHTLINE CUSTOMS BROKERS
+TAX INVOICE
+
+Invoice number : INV-1005
+Purchase order : PO-7738
+Invoice date   : 2026-09-02
+Payment due    : 2026-10-02
+Bill to        : Meridian Harbor Logistics FZ-LLC, Jebel Ali
+Currency       : AED
+
+Description                              Qty   Unit rate        Amount
+----------------------------------------------------------------------
+Customs declaration (per entry)            9      340.00      3,060.00
+Document handling (per set)                9       75.00        675.00
+----------------------------------------------------------------------
+Subtotal                                                      4,035.00
+VAT 5%                                                          201.75
+TOTAL DUE (AED)                                               4,236.75
+
+Payment terms: net 30 days.

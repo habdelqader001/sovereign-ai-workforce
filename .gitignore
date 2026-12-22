@@ -1,0 +1,32 @@
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.env
+var/
+logs/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+.DS_Store
+
+# Never in the repository: keys, the database, runs, documents, anything a Spark or a test made.
+.env.*
+!.env.example
+*.key
+*.pem
+id_rsa*
+id_ed25519*
+*.tgz
+*.tar.gz
+.asaw-install.json
+# documents people upload or name live under data/; only the built-in example belongs to the app
+data/*
+!data/synthetic/
+# made on each machine
+reports/
+
+# made by scripts/make_release.py and scripts/build_mac_app.py
+dist/
+build/
