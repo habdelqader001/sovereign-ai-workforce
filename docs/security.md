@@ -85,20 +85,22 @@ What protects what, and what does not. To report a weakness, see [Reporting](#re
   implemented).
 - **The local gateway** (`src/asaw/gateway`) trades the typed approver token for a signed-in
   session on your own computer. What that rests on:
-  - It listens on 127.0.0.1 only, answers only to the names `localhost` and `127.0.0.1` (a foreign
-    name pointed at this computer gets nothing), and accepts API requests only from its own page:
-    they must carry a header a form or another site cannot send, and the browser's own statement of
-    origin must match.
+  - It listens on this computer only, on both addresses of `localhost` (127.0.0.1 and ::1) or not at all,
+    answers only to the names `localhost` and `127.0.0.1` (a foreign name pointed at this computer gets
+    nothing), and accepts API requests only from its own page: they must carry a header a form or another
+    site cannot send, and the browser's own statement of origin must match.
+  - Another account on the same computer cannot pose as it: the gateway has to prove that it knows a key only
+    your account can read, and the API keys go only into a tunnel that your own `ssh` opened.
   - A browser is signed in by a one-time code that only a process of your own account can obtain
     (the launcher does). The session is an `HttpOnly`, `SameSite=Strict` cookie; only its SHA-256 is
     stored.
   - The API and approver keys are in the Spark's `.env`, in the gateway's memory while it is
-    connected, and in the macOS keychain. They are never sent to the browser or written to a log.
+    connected, and in the macOS keychain or Windows Credential Manager (for your account only). They are never sent to the browser or written to a log.
   - The approver key is attached only to approver requests, and only with a one-time
     confirmation issued for exactly that request (path and body) to exactly that browser, valid for
     a minute. A request that is not confirmed never leaves your computer.
-  - Every approver request, passed on or refused, is written to
-    `~/.config/sovereign-ai-gateway/gateway.log`: the time, the action, the model or the decision,
+  - Every approver request, passed on or refused, is written to `gateway.log` in the gateway's
+    [private folder](installation.md#what-the-app-puts-on-your-computer): the time, the action, the model or the decision,
     a short id of the signed-in browser it came from and what the Spark answered. `status` lists the
     signed-in browsers with the same ids. The Spark itself records every decision as before.
   - Every SSH call pins the Spark's host key; a password, when one is needed, goes to `ssh` through
@@ -125,10 +127,12 @@ What protects what, and what does not. To report a weakness, see [Reporting](#re
   - Loading and unloading a model need the API key only: they change no approval and no registry
     state, and the server decides which models may be loaded.
   - **What it does not protect against:** anything running under your own account on that computer
-    (it could read the same keychain item, or the SSH key that leads to `.env`), and anyone using
+    (it could read the same item in the keychain or Credential Manager, or the SSH key that leads to `.env`), and anyone using
     your unlocked, signed-in browser. A confirmation is a deliberate step, not proof of who took
     it. If the approver decision must stay with a person who types a secret, do not use the gateway
     for approvals: sign in the direct way.
+  - The Windows app brings its own Python (python.org) and OpenSSH (Microsoft), each checked against its
+    SHA-256 when the app is built. That Python ignores any other on the PC.
   - It looks for Sparks by itself only in quiet ways (remembered addresses, the neighbour table,
     announced names). It tries the SSH port of every address on a network only when you ask, or for
     a known Spark that is missing on a network where it has been before, at most every five minutes.

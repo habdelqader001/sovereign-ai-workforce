@@ -1,0 +1,6 @@
+# The same bytes on every computer, also on Windows: the files that go to a Spark are compared with a signed list, and
+# its shell does not take Windows' line ends.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ico binary

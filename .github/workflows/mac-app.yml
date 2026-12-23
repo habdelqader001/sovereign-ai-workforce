@@ -12,7 +12,7 @@ name: mac app
 on:
   push:
     branches: [main]
-    paths: ["packaging/mac/**", "scripts/build_mac_app.py", "src/asaw/gateway/**", "src/asaw/version.py", ".github/workflows/mac-app.yml"]
+    paths: ["packaging/mac/**", "packaging/shared.py", "scripts/build_mac_app.py", "src/asaw/gateway/**", "src/asaw/version.py", ".github/workflows/mac-app.yml"]
   workflow_dispatch:
     inputs:
       signed:

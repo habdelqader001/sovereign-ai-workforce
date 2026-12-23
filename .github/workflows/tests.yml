@@ -23,4 +23,21 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - run: PYTHONPATH=src /usr/bin/python3 -m unittest tests.unit.test_gateway tests.unit.test_gateway_update tests.unit.test_gateway_releases tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale
+      - run: PYTHONPATH=src /usr/bin/python3 -m unittest tests.unit.test_gateway tests.unit.test_gateway_update tests.unit.test_gateway_releases tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale tests.unit.test_gateway_windows
+  gateway-windows:
+    # the same gateway on Windows, with the Python, the ssh and the program that hands ssh a password of the Windows app
+    runs-on: windows-latest
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: python scripts/build_windows_app.py --no-setup --out dist/app
+      - shell: pwsh
+        run: |
+          $app = "$pwd\dist\app\Sovereign AI Workforce"
+          $env:PYTHONPATH = "src"
+          $env:PATH = "$app\openssh;$env:PATH"
+          $env:ASAW_GATEWAY_ASKPASS = "$app\Sovereign AI Workforce.exe"
+          python -m unittest tests.unit.test_gateway tests.unit.test_gateway_update tests.unit.test_gateway_releases tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale tests.unit.test_gateway_windows

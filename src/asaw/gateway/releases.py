@@ -28,11 +28,12 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import install, update
-from .store import read_json, write_private
+from . import install, proc, update, windows
+from .store import inner_folder, move, read_json, scratch, write_private
 
 REPOSITORY = "habdelqader001/sovereign-ai-workforce"
 LIST_URL = "https://api.github.com/repos/%s/releases?per_page=30" % REPOSITORY
@@ -82,20 +83,61 @@ def version_of(root: Optional[Path]) -> Optional[str]:
     return found.group(1) if found and valid(found.group(1)) else None
 
 
+def _windows_curl(url: str, search: bool = False) -> List[str]:
+    """What curl has to be told on Windows. It does not look up the proxy that is set in Windows by itself, as a name or as a
+    script (one that asks who is there gets the Windows sign-in); and where a company looks into encrypted connections, the
+    lists of certificates that were taken back often cannot be reached: that is not an error then. What a release is, its own
+    signature says. `search`: also ask the network which proxy it has."""
+    more = ["--ssl-revoke-best-effort"]
+    if not any(os.environ.get(name) for name in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy")):
+        proxy = windows.scripted_proxy(url, search)
+        if not proxy and not urllib.request.proxy_bypass("github.com"):
+            proxy = urllib.request.getproxies().get("https")
+        if proxy and re.match(r"^(?:https?://)?[A-Za-z0-9._-]+(?::\d{1,5})?/?$", proxy):
+            more += ["--proxy", proxy, "--proxy-anyauth", "--proxy-user", ":"]
+    return more
+
+
+NOT_REACHED = (5, 6, 7, 28, 35, 56)                           # curl: no proxy, no such name, no connection, no answer in time, broken off
+_ways: Dict[str, List[str]] = {}                              # what the network said when it was asked for a proxy, once that has worked
+
+
+def _curl(cmd: List[str], url: str, timeout: int) -> Tuple[int, str]:
+    """Run curl: (its code, what it complained about). On Windows, where GitHub cannot be reached, the network is asked for its proxy."""
+    def run(more: List[str]) -> Tuple[int, str]:
+        code, _out, err = proc.run(cmd + more + [url], timeout=timeout)
+        if code == 2 and more:                                # the curl of an older Windows does not know the first of these
+            code, _out, err = proc.run(cmd + more[1:] + [url], timeout=timeout)
+        return code, err
+
+    if not windows.NT:
+        return run([])
+    first = _ways.get("found") or _windows_curl(url)
+    code, err = run(first)
+    if code in NOT_REACHED:
+        _ways.clear()
+        other = _windows_curl(url, search=True)
+        if other != first:
+            code, err = run(other)
+            if code not in NOT_REACHED:
+                _ways["found"] = other
+    return code, err
+
+
 def fetch(url: str, target: Path, most: int, timeout: int = 120) -> None:
     """Download with the system's curl: it uses the computer's own certificates and proxy settings, which
     a Python from python.org does not."""
     cmd = ["curl", "-q", "--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "5",
-           "--connect-timeout", "10", "--max-time", str(timeout), "--max-filesize", str(most), "--user-agent", "asaw-gateway", "--output", str(target), url]
+           "--connect-timeout", "10", "--max-time", str(timeout), "--max-filesize", str(most), "--user-agent", "asaw-gateway", "--output", str(target)]
     try:
-        done = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=timeout + 15)
+        code, err = _curl(cmd, url, timeout + 15)
     except (OSError, subprocess.TimeoutExpired):
         raise ReleaseError("GitHub could not be reached from this computer.")
-    if done.returncode == 22:
-        raise ReleaseError("GitHub refused the request or does not have that file (%s)." % ((re.findall(r"error: (\d{3})", done.stderr) or ["no reason given"])[0]))
-    if done.returncode == 63:
+    if code == 22:
+        raise ReleaseError("GitHub refused the request or does not have that file (%s)." % ((re.findall(r"error: (\d{3})", err) or ["no reason given"])[0]))
+    if code == 63:
         raise ReleaseError("The file on GitHub is larger than a release may be.")
-    if done.returncode != 0:
+    if code != 0:
         raise ReleaseError("GitHub could not be reached from this computer.")
     if target.stat().st_size > most:                          # a server that does not say the size first
         raise ReleaseError("The file on GitHub is larger than a release may be.")
@@ -117,7 +159,7 @@ def signed(data: bytes, signature: bytes, signers: Path = SIGNERS) -> bool:
         path.write_bytes(signature)
         try:
             done = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", IDENTITY, "-n", NAMESPACE, "-s", str(path)],
-                                  input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+                                  input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20, **windows.QUIET)
         except (OSError, subprocess.TimeoutExpired):
             return False
         return done.returncode == 0
@@ -208,7 +250,7 @@ class Releases:
 
     def _save(self, **fields: Any) -> None:
         with self._lock:
-            self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            inner_folder(self.dir)
             write_private(self.dir / "list.json", json.dumps({**self._list(), **fields}) + "\n")
 
     @property
@@ -270,9 +312,8 @@ class Releases:
         try:
             if not has_signers(self.signers):
                 raise ReleaseError("This copy of the dashboard does not know whose releases to accept, so it accepts none.")
-            self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix=".get-", dir=str(self.dir)) as name:
-                folder = Path(name)
+            inner_folder(self.dir)
+            with scratch(self.dir) as folder:
                 self.get(LIST_URL, folder / "list", MAX_LIST)
                 try:
                     listed = json.loads((folder / "list").read_text(encoding="utf-8"))
@@ -306,8 +347,7 @@ class Releases:
         if not signed(data, signature, self.signers):
             raise ReleaseError("Version %s is not signed by this app's publisher, so it is not offered." % version)
         read_manifest(data, version)
-        place = self.dir / version
-        place.mkdir(mode=0o700, exist_ok=True)
+        place = inner_folder(self.dir / version)
         (place / MANIFEST).write_bytes(data)
         (place / SIGNATURE).write_bytes(signature)
 
@@ -329,14 +369,13 @@ class Releases:
             if not doc:
                 raise ReleaseError("Version %s is not one this dashboard knows. Check for new versions first." % version)
             place = self.dir / version / "app"
-            with tempfile.TemporaryDirectory(prefix=".get-", dir=str(self.dir)) as name:
-                archive, fresh = Path(name) / ARCHIVE, Path(name) / "app"
-                fresh.mkdir(mode=0o700)
+            with scratch(self.dir) as folder:
+                archive, fresh = folder / ARCHIVE, inner_folder(folder / "app")
                 self.get(FILE_URL % (version, ARCHIVE), archive, MAX_ARCHIVE)
                 unpack(archive, doc, fresh)
                 if place.exists():
-                    os.replace(str(place), str(Path(name) / "damaged"))
-                os.replace(str(fresh), str(place))
+                    move(place, folder / "damaged")
+                move(fresh, place)
             self._tidy(version)
             return place
 

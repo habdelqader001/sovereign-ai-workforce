@@ -8,6 +8,7 @@
 // way ("--updated"), the app starts the gateway without opening the browser again.
 
 import AppKit
+import CryptoKit
 import Network
 
 let appName = "Sovereign AI Workforce"
@@ -91,11 +92,27 @@ final class Gateway {
               let url = URL(string: "http://127.0.0.1:\(port)\(path)") else { return done(nil) }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        if method == "POST" {
-            request.setValue(key.trimmingCharacters(in: .whitespacesAndNewlines), forHTTPHeaderField: "X-ASAW-Control")
-            request.httpBody = Data()
-            request.setValue("0", forHTTPHeaderField: "Content-Length")
+        if method != "POST" { return send(request, done) }
+        let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        request.setValue(secret, forHTTPHeaderField: "X-ASAW-Control")
+        request.httpBody = Data()
+        request.setValue("0", forHTTPHeaderField: "Content-Length")
+        isOwn(port, secret) { own in
+            if own { self.send(request, done) } else { done(nil) }
         }
+    }
+
+    /// Another program on this computer can sit on the port, so the gateway shows that it knows the key before the key is
+    /// sent there ("proof" in src/asaw/gateway/server.py).
+    private func isOwn(_ port: Int, _ key: String, _ done: @escaping (Bool) -> Void) {
+        let question = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/healthz")!)
+        request.setValue(question, forHTTPHeaderField: "X-ASAW-Ask")
+        let right = HMAC<SHA256>.authenticationCode(for: Data("asaw-gateway \(port) \(question)".utf8), using: SymmetricKey(data: Data(key.utf8)))
+        send(request) { answer in done(answer?["proof"] as? String == right.map { String(format: "%02x", $0) }.joined()) }
+    }
+
+    private func send(_ request: URLRequest, _ done: @escaping ([String: Any]?) -> Void) {
         session.dataTask(with: request) { body, answer, _ in
             let good = (answer as? HTTPURLResponse)?.statusCode == 200
             let found = good ? body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
@@ -103,7 +120,7 @@ final class Gateway {
         }.resume()
     }
 
-    /// nil: no gateway answers.
+    /// nil: no gateway of this person answers.
     func status(_ done: @escaping (Status?) -> Void) {
         ask("POST", "/gateway/control/status") { answer in
             guard let answer, let pid = answer["pid"] as? Int else { return done(nil) }

@@ -1,8 +1,11 @@
 # What changed
 
-Each version's points are shown in the dashboard under Software updates. They are written for the person who runs a
-Spark. Versions follow [semantic versioning](https://semver.org): the first number changes when something stops working
-the way it did, the second when something is added, the third for corrections.
+## 1.2.0
+
+- There is now a Windows app, with the same features as the Mac app.
+- Several people can use the app on one computer, each with their own dashboard.
+- The app checks that it is talking to its own dashboard before it sends a key.
+- If an update of the Mac app does not start, the previous version always comes back.
 
 ## 1.1.0
 

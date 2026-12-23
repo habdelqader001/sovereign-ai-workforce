@@ -14,14 +14,18 @@ import hashlib
 import ipaddress
 import os
 import re
+import secrets
 import selectors
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+from . import proc, windows
 
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$")
 USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]{0,31}$")
@@ -31,13 +35,10 @@ KEY_TYPES = ("ssh-ed25519", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa
 
 def run(cmd: List[str], timeout: float = 10, stdin: Optional[str] = None) -> Tuple[int, str, str]:
     """Run a local command and return (exit code, stdout, stderr). Never raises."""
-    feed = {"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}
     try:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout, **feed)
-        return done.returncode, done.stdout, done.stderr
+        return proc.run(cmd, stdin, timeout)
     except subprocess.TimeoutExpired as exc:
-        out = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        return 124, out, "timed out"
+        return 124, proc.readable(exc.stdout), "timed out"
     except OSError as exc:
         return 127, "", str(exc)
 
@@ -89,9 +90,11 @@ def parse_ip_addr(text: str) -> List[dict]:
 def local_networks() -> List[dict]:
     """Private IPv4 networks this computer is attached to, most likely the Wi-Fi first."""
     nets: List[dict] = []
-    if shutil.which("ifconfig"):
+    if windows.NT:
+        nets = windows.networks()
+    elif shutil.which("ifconfig"):
         nets = parse_ifconfig(run(["ifconfig"], 5)[1])
-    if not nets and shutil.which("ip"):
+    if not nets and not windows.NT and shutil.which("ip"):
         nets = parse_ip_addr(run(["ip", "-o", "-4", "addr", "show"], 5)[1])
     keep = []
     for net in nets:
@@ -136,10 +139,11 @@ def normalize_mac(mac: str) -> str:
 
 
 def parse_arp(text: str) -> Dict[str, str]:
-    """address -> MAC from `arp -an` (macOS and Linux)."""
+    """address -> MAC from `arp -an` (macOS and Linux) or `arp -a` (Windows, whose words depend on its language: only numbers are read)."""
     table: Dict[str, str] = {}
     for line in text.splitlines():
-        m = re.match(r"^\S+ \((\d+\.\d+\.\d+\.\d+)\) at ([0-9A-Fa-f:]{11,17})\b", line)
+        m = (re.match(r"^\S+ \((\d+\.\d+\.\d+\.\d+)\) at ([0-9A-Fa-f:]{11,17})\b", line)
+             or re.match(r"^\s+(\d+\.\d+\.\d+\.\d+)\s+((?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2})\s", line + " "))
         if m:
             mac = normalize_mac(m.group(2))
             if mac and mac != "ff:ff:ff:ff:ff:ff":
@@ -150,7 +154,7 @@ def parse_arp(text: str) -> Dict[str, str]:
 def arp_table() -> Dict[str, str]:
     if not shutil.which("arp"):
         return {}
-    return parse_arp(run(["arp", "-an"], 5)[1])
+    return parse_arp(run(["arp", "-a" if windows.NT else "-an"], 5)[1])
 
 
 # ---------------------------------------------------------------------------- announced names (mDNS)
@@ -165,7 +169,10 @@ def parse_dns_sd_browse(text: str) -> List[Tuple[str, str]]:
 
 
 def mdns_names(seconds: float = 1.6) -> List[dict]:
-    """Hosts that announce SSH or a workstation record: [{"name", "host", "mac"}]. Empty when nothing answers."""
+    """Hosts that announce SSH or a workstation record: [{"name", "host", "mac"}]. Empty when nothing answers.
+    On Windows the gateway asks the network itself and learns the address with it ("address")."""
+    if windows.NT:
+        return announced_hosts(mdns_ask([net["address"] for net in local_networks()], seconds))
     if not shutil.which("dns-sd"):
         return []
     procs = []
@@ -176,26 +183,134 @@ def mdns_names(seconds: float = 1.6) -> List[dict]:
         except OSError:
             pass
     time.sleep(seconds)
-    names: Dict[str, dict] = {}
-    for proc in procs:
-        proc.terminate()
+    found: List[Tuple[str, str]] = []
+    for browser in procs:
+        browser.terminate()
         try:
-            out = proc.communicate(timeout=2)[0]
+            out = browser.communicate(timeout=2)[0]
         except subprocess.TimeoutExpired:
-            proc.kill()
+            browser.kill()
             out = ""
-        for kind, instance in parse_dns_sd_browse(out or ""):
-            mac = ""
-            label = instance
-            m = re.match(r"^(.*?)\s*\[([0-9a-fA-F:]{11,17})\]$", instance)      # workstation records carry "name [mac]"
-            if m:
-                label, mac = m.group(1), normalize_mac(m.group(2))
-            label = label.strip()
-            if not valid_host(label):
-                continue
-            entry = names.setdefault(label.lower(), {"name": label, "host": label + ".local", "mac": ""})
-            entry["mac"] = entry["mac"] or mac
+        found += [(instance, "") for _kind, instance in parse_dns_sd_browse(out or "")]
+    return announced_hosts(found)
+
+
+def announced_hosts(found: Iterable[Tuple[str, str]]) -> List[dict]:
+    """The hosts behind announced (instance name, address or "") pairs, each once."""
+    names: Dict[str, dict] = {}
+    for instance, address in found:
+        mac = ""
+        label = instance
+        m = re.match(r"^(.*?)\s*\[([0-9a-fA-F:]{11,17})\]$", instance)      # workstation records carry "name [mac]"
+        if m:
+            label, mac = m.group(1), normalize_mac(m.group(2))
+        label = label.strip()
+        if not valid_host(label):
+            continue
+        entry = names.setdefault(label.lower(), {"name": label, "host": label + ".local", "mac": ""})
+        entry["mac"] = entry["mac"] or mac
+        if address:
+            entry.setdefault("address", address)
     return list(names.values())
+
+
+# ---- asking the network itself, where the system has no program for it (RFC 6762: one question, answered to whoever asked)
+MDNS = ("224.0.0.251", 5353)
+_PTR = 12
+
+
+def _dns_name(name: str) -> bytes:
+    return b"".join(bytes([len(part)]) + part.encode("ascii") for part in name.split(".")) + b"\0"
+
+
+def mdns_question(kinds: Sequence[str], number: int) -> bytes:
+    """One packet that asks who offers these services on the local network."""
+    return struct.pack(">6H", number, 0, len(kinds), 0, 0, 0) + b"".join(_dns_name(kind + ".local") + struct.pack(">2H", _PTR, 1) for kind in kinds)
+
+
+def _read_name(data: bytes, at: int) -> Tuple[List[str], int]:
+    """A name in a DNS packet as its parts, and where the next field starts. Names may point back to earlier ones."""
+    parts: List[str] = []
+    end = -1
+    for _ in range(64):                                          # a packet that points in circles ends here
+        size = data[at]
+        if size == 0:
+            return parts, at + 1 if end < 0 else end
+        if size & 0xC0 == 0xC0:
+            end = at + 2 if end < 0 else end
+            at = struct.unpack(">H", data[at:at + 2])[0] & 0x3FFF
+            continue
+        if size & 0xC0 or at + 1 + size > len(data):
+            break
+        parts.append(data[at + 1:at + 1 + size].decode("utf-8", "replace"))
+        at += 1 + size
+    raise ValueError("a name that cannot be read")
+
+
+def mdns_instances(data: bytes, number: int, kinds: Sequence[str]) -> List[str]:
+    """The names of what offers one of these services, from an answer. Anything odd is no answer."""
+    found: List[str] = []
+    try:
+        ident, flags, questions, answers, authority, extra = struct.unpack(">6H", data[:12])
+        if not flags & 0x8000 or ident not in (0, number):
+            return []
+        at = 12
+        for _ in range(min(questions, 16)):
+            at = _read_name(data, at)[1] + 4
+        for _ in range(min(answers + authority + extra, 64)):
+            owner, at = _read_name(data, at)
+            kind, _class, _ttl, size = struct.unpack(">2HIH", data[at:at + 10])
+            at += 10
+            if kind == _PTR and ".".join(owner).lower() in {k.lower() + ".local" for k in kinds}:
+                name = _read_name(data, at)[0]
+                if len(name) == 4 and name[0] not in found:      # <instance>._ssh._tcp.local
+                    found.append(name[0])
+            at += size
+    except (ValueError, IndexError, struct.error):
+        pass
+    return found
+
+
+def mdns_ask(addresses: Sequence[str], seconds: float = 1.6, kinds: Sequence[str] = ("_ssh._tcp", "_workstation._tcp"),
+             where: Tuple[str, int] = MDNS) -> List[Tuple[str, str]]:
+    """Ask on each of this computer's networks who offers SSH: (instance name, the address that answered). The question goes
+    to the local network only (it is never passed on by a router) and is sent twice, since nobody confirms it."""
+    number = secrets.randbelow(65535) + 1
+    socks, found = [], []
+    sel = selectors.DefaultSelector()
+    try:
+        for address in addresses:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            socks.append(sock)
+            try:
+                sock.setblocking(False)
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(address))
+                sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+                sock.bind((address, 0))
+                sel.register(sock, selectors.EVENT_READ)
+            except OSError:
+                continue
+        start = time.monotonic()
+        send_at = [start, start + 0.35]
+        while sel.get_map() and time.monotonic() < start + seconds:
+            if send_at and time.monotonic() >= send_at[0]:
+                send_at.pop(0)
+                for key in list(sel.get_map().values()):
+                    try:
+                        key.fileobj.sendto(mdns_question(kinds, number), where)       # type: ignore[union-attr]
+                    except OSError:
+                        pass
+            for key, _ in sel.select(min(0.1, max(0.0, start + seconds - time.monotonic()))):
+                try:
+                    data, sender = key.fileobj.recvfrom(9000)                      # type: ignore[union-attr]
+                except OSError:                                  # Windows reports an answer of "nobody there" to an earlier question this way
+                    continue
+                found += [(name, sender[0]) for name in mdns_instances(data, number, kinds) if (name, sender[0]) not in found]
+    finally:
+        sel.close()
+        for sock in socks:
+            sock.close()
+    return found
 
 
 def resolve(host: str, timeout: float = 1.5) -> Optional[str]:
@@ -324,6 +439,26 @@ def same_host(pinned: Dict[str, str], seen: Dict[str, str]) -> bool:
 
 
 # ---------------------------------------------------------------------------- the user's own SSH setup
+def _words(line: str) -> List[str]:
+    """A line of an SSH configuration as words. On Windows a backslash is part of a path there, not a sign for the next character."""
+    if not windows.NT:
+        return shlex.split(line)
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=False)
+    lexer.whitespace_split, lexer.escape, lexer.commenters = True, "", ""
+    return list(lexer)
+
+
+def _file_list(value: str) -> List[str]:
+    """File names as `ssh -G` prints them: side by side, and without quotes also where a name holds a space
+    ("C:\\Users\\Jane Doe/.ssh/known_hosts"). Pieces that make up a file that exists are put together again."""
+    pieces, out = _words(value), []
+    while pieces:
+        size = next((n for n in range(len(pieces), 1, -1) if os.path.isfile(os.path.expanduser(" ".join(pieces[:n])))), 1)
+        out.append(os.path.expanduser(" ".join(pieces[:size])))
+        pieces = pieces[size:]
+    return out
+
+
 def ssh_config_hosts(path: Optional[str] = None, _depth: int = 0) -> List[dict]:
     """Host aliases in the user's SSH configuration (following Include), as [{"alias", "file"}]."""
     path = path or os.path.expanduser("~/.ssh/config")
@@ -338,7 +473,7 @@ def ssh_config_hosts(path: Optional[str] = None, _depth: int = 0) -> List[dict]:
         if not line or line.startswith("#"):
             continue
         try:
-            words = shlex.split(line.replace("=", " ", 1) if re.match(r"^\w+\s*=", line) else line)
+            words = _words(line.replace("=", " ", 1) if re.match(r"^\w+\s*=", line) else line)
         except ValueError:
             continue
         if not words:
@@ -368,7 +503,7 @@ def parse_ssh_g(text: str) -> dict:
             out["identityfile"].append(os.path.expanduser(value))
         elif key == "userknownhostsfile":
             try:
-                out["userknownhostsfile"] = [os.path.expanduser(p) for p in shlex.split(value)]
+                out["userknownhostsfile"] = _file_list(value) if windows.NT else [os.path.expanduser(p) for p in shlex.split(value)]
             except ValueError:
                 out["userknownhostsfile"] = [os.path.expanduser(value)]
         elif key in ("hostname", "user", "port", "hostkeyalias"):

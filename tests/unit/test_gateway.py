@@ -10,10 +10,12 @@ a real Spark: the upstream API and the ssh program are stand-ins that record wha
 """
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -29,8 +31,11 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
-from asaw.gateway import core, install, netscan, sshlink, store  # noqa: E402
+from asaw.gateway import __main__ as program                    # noqa: E402
+from asaw.gateway import core, install, netscan, server, sshlink, store, windows  # noqa: E402
 from asaw.gateway.server import COOKIE, GatewayServer           # noqa: E402
+
+POSIX = os.name == "posix"                                     # Windows has access rules instead of modes: test_gateway_windows.py looks at those
 
 API_KEY = "api-key-that-must-stay-in-the-gateway"
 APPROVER_KEY = "approver-key-that-must-stay-in-the-gateway"
@@ -41,10 +46,14 @@ class StoreTests(unittest.TestCase):
         self.root = Path(tempfile.mkdtemp(prefix="gw-test-"))
         self.addCleanup(shutil.rmtree, str(self.root), True)
 
+    def assert_private(self, name):
+        if POSIX:
+            self.assertEqual(stat.S_IMODE(os.stat(str(self.root / name)).st_mode), 0o600)
+
     def test_files_are_private_and_sessions_keep_only_digests(self):
         sessions = store.Sessions(self.root)
         value = sessions.create()
-        self.assertEqual(stat.S_IMODE(os.stat(str(self.root / "sessions.json")).st_mode), 0o600)
+        self.assert_private("sessions.json")
         self.assertNotIn(value, (self.root / "sessions.json").read_text())
         self.assertTrue(sessions.check(value))
         self.assertIsNone(sessions.check(value + "x"))
@@ -80,13 +89,13 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(store.Registry(self.root).last)
         key = store.control_key(self.root)
         self.assertEqual(key, store.control_key(self.root))
-        self.assertEqual(stat.S_IMODE(os.stat(str(self.root / "control.key")).st_mode), 0o600)
+        self.assert_private("control.key")
 
     def test_file_store_is_private(self):
         box = store.FileStore(self.root)
         box.put("sp-1/api", API_KEY)
         self.assertEqual(box.get("sp-1/api"), API_KEY)
-        self.assertEqual(stat.S_IMODE(os.stat(str(self.root / "secrets.json")).st_mode), 0o600)
+        self.assert_private("secrets.json")
         box.delete("sp-1/api")
         self.assertIsNone(box.get("sp-1/api"))
 
@@ -164,7 +173,8 @@ utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1400
         folder = tempfile.mkdtemp(prefix="gw-key-")
         self.addCleanup(shutil.rmtree, folder, True)
         public = sshlink.generate_key(os.path.join(folder, "k"), "test")
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, "k")).st_mode), 0o600)
+        if POSIX:
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.join(folder, "k")).st_mode), 0o600)
         shown = subprocess.run(["ssh-keygen", "-lf", os.path.join(folder, "k.pub")], stdout=subprocess.PIPE, text=True).stdout.split()[1]
         self.assertEqual(netscan.fingerprint(public.split()[1]), shown)
 
@@ -186,7 +196,7 @@ utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1400
         (folder / "config").write_text('Include "%s"\nHost plain other\n  Port 2222\n' % (inner / "ssh_config"))
         hosts = netscan.ssh_config_hosts(str(folder / "config"))
         self.assertEqual([h["alias"] for h in hosts], ["spark-one", "plain", "other"])
-        self.assertIn("/NVIDIA/Sync/", hosts[0]["file"])
+        self.assertIn("/NVIDIA/Sync/", hosts[0]["file"].replace(os.sep, "/"))
         got = netscan.parse_ssh_g('user me\nhostname spark-1a2b.local\nport 22\nidentityfile ~/.ssh/a key\nuserknownhostsfile ~/.ssh/known_hosts ~/.ssh/known_hosts2\n')
         self.assertEqual((got["user"], got["hostname"], got["port"]), ("me", "spark-1a2b.local", "22"))
         self.assertEqual(len(got["userknownhostsfile"]), 2)
@@ -267,6 +277,7 @@ class PasswordHandOverTests(unittest.TestCase):
         self.assertEqual((sshlink.classify(code, err), asked), ("auth", 0))
 
 
+@unittest.skipUnless(POSIX, "these run on a Spark, never on Windows")
 class RemoteScriptTests(unittest.TestCase):
     """The scripts that run on a Spark, run here against a folder that looks like a deployment."""
 
@@ -386,6 +397,12 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual([self.gw.allow("login", 3, 60) for _ in range(5)], [True, True, True, False, False])
 
 
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
 class _FakeTunnel:
     made: list = []
 
@@ -399,6 +416,9 @@ class _FakeTunnel:
 
     def alive(self):
         return self.up
+
+    def connect(self, timeout):
+        return http.client.HTTPConnection("127.0.0.1", self.local_port, timeout=timeout)
 
     def stop(self):
         self.up = False
@@ -625,8 +645,167 @@ class _Link:
     def alive(self):
         return True
 
+    def connect(self, timeout):
+        return http.client.HTTPConnection("127.0.0.1", self.local_port, timeout=timeout)
+
     def stop(self):
         pass
+
+
+class OwnGatewayTests(unittest.TestCase):
+    """Another person, or another program, can sit on the gateway's port. Neither gets the key, the browser or the port for good."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="gw-own-"))
+        self.addCleanup(shutil.rmtree, str(self.root), True)
+        self.heard = []
+
+    def serve(self, srv):
+        threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def own(self, root=None):
+        root = root or self.root
+        gw = core.Gateway(root, store.MemoryStore(), sleep=lambda s: None)
+        return self.serve(GatewayServer(0, gw, store.control_key(root)))
+
+    def stranger(self, says, port=0, address="127.0.0.1"):
+        heard = self.heard
+
+        class Answers(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                return
+
+            def do_GET(self):
+                heard.append({k.lower(): v for k, v in self.headers.items()})
+                data = json.dumps(says(self.headers)).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            do_POST = do_GET
+
+        kind = type("Stranger", (ThreadingHTTPServer,), {"address_family": socket.AF_INET6 if ":" in address else socket.AF_INET})
+        return self.serve(kind((address, port), Answers))
+
+    def raw(self, port=0, says=b""):
+        sock = socket.socket()
+        self.addCleanup(sock.close)
+        sock.bind(("127.0.0.1", port))
+        sock.listen()
+
+        def take():
+            while True:
+                try:
+                    link = sock.accept()[0]
+                except OSError:
+                    return
+                if says:
+                    link.sendall(says)
+                self.heard.append(link)                         # kept open: it is just silent then
+
+        threading.Thread(target=take, daemon=True).start()
+        self.addCleanup(lambda: [link.close() for link in self.heard if isinstance(link, socket.socket)])
+        return sock.getsockname()[1]
+
+    def test_only_ones_own_gateway_is_trusted(self):
+        port, other = self.own(), self.root / "somebody else"
+        other.mkdir()
+        self.assertEqual(program._whose(self.root, port), "own")
+        self.assertEqual(program._running(self.root, port), port)
+        self.assertEqual(program._whose(other, port), "other", "the gateway of another person")
+        self.assertIsNone(program._running(other, port))
+        name = {"ok": True, "service": "asaw-gateway", "version": "9.9.9", "app": "9.9.9"}
+
+        def relay(headers):
+            return program._ask(port, "GET", "/healthz", {"X-ASAW-Ask": headers["X-ASAW-Ask"]}, 5)[1]
+
+        for says in (lambda h: name, lambda h: dict(name, proof="x\u00fc"), lambda h: dict(name, proof=None), relay, lambda h: ["no", "gateway"]):
+            sits = self.stranger(says)
+            self.assertEqual(program._whose(self.root, sits), "other")
+            self.assertIsNone(program._running(self.root, sits))
+        self.assertGreaterEqual(len(self.heard), 10)
+        self.assertFalse([h for h in self.heard if "x-asaw-control" in h or store.control_key(self.root) in str(h)], "the key was sent to none of them")
+        self.assertEqual(program._whose(self.root, self.raw(says=b"SSH-2.0-OpenSSH_9.6\r\n")), "other")
+        self.assertEqual(program._whose(self.root, free_port()), "")
+
+    @unittest.skipIf(windows.NT, "there never was an older one on Windows")
+    def test_an_older_gateway_is_known_by_its_process(self):
+        port = self.stranger(lambda h: {"ok": True, "service": "asaw-gateway", "version": "1.1.0", "app": "1.1.0"})
+        older = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "-m", "asaw.gateway", "serve"])
+        self.addCleanup(older.wait)
+        self.addCleanup(older.kill)
+        for pid, at, who in ((older.pid, port, "own"), (older.pid, port + 1, "other"), (os.getpid(), port, "other"), (1, port, "other")):
+            (self.root / "gateway.json").write_text(json.dumps({"pid": pid, "port": at}))
+            self.assertEqual(program._whose(self.root, port), who, (pid, at))
+
+    def test_a_port_that_is_somebody_elses_is_passed_over_for_good(self):
+        usual = next(p for p in (free_port() for _ in range(50)) if not server.taken(p) and not server.taken(p + 1))
+        with mock.patch.object(program, "DEFAULT_PORT", usual):
+            self.assertEqual(program._port_for(self.root, None), usual)
+            self.assertFalse((self.root / "port.json").exists())
+            theirs = ThreadingHTTPServer(("127.0.0.1", usual), _Upstream)
+            threading.Thread(target=theirs.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
+            try:
+                self.assertEqual(program._port_for(self.root, None), usual + 1)
+                self.assertEqual(program._port_for(self.root, 1234), 1234, "a port that was asked for is not changed")
+            finally:
+                theirs.shutdown()
+                theirs.server_close()
+            self.assertEqual(program._port_for(self.root, None), usual + 1, "the browser keeps its address")
+            self.assertEqual(program._port_for(self.root / "x", None), usual, "another person's choice is another one")
+
+    def test_a_port_that_is_silent_is_not_passed_over(self):
+        port = self.raw()
+        with mock.patch.object(program, "DEFAULT_PORT", port):
+            self.assertEqual(program._port_for(self.root, None), port, "it can be one's own gateway, very busy: a second one would do harm")
+
+    @unittest.skipIf(server.taken(0) or not socket.has_ipv6, "no IPv6 here")
+    def test_it_listens_on_both_addresses_or_on_none(self):
+        gw = core.Gateway(self.root, store.MemoryStore(), sleep=lambda s: None)
+        both = server.listen(0, gw, "x" * 40)
+        self.assertEqual(len({one.port for one in both}), 1)
+        for one in both:
+            self.serve(one)
+        port = both[0].port
+        for address in ("127.0.0.1", "::1"):
+            self.assertEqual(program._ask(port, "GET", "/healthz", {}, 5, address)[1]["service"], "asaw-gateway")
+        self.assertTrue(server.taken(port))
+        sits = self.stranger(lambda h: {}, address="::1")
+        self.assertTrue(server.taken(sits))
+        with self.assertRaises(OSError):
+            server.listen(sits, gw, "x" * 40)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", sits))                      # it did not stay on the one that was free
+        with mock.patch.object(program, "DEFAULT_PORT", sits):
+            self.assertNotEqual(program._port_for(self.root, None), sits)
+        real = GatewayServer.__init__
+
+        def without(self, port, gw, control, address="127.0.0.1"):
+            if address == "::1":
+                raise OSError(errno.EADDRNOTAVAIL, "no IPv6 on this computer")
+            real(self, port, gw, control, address)
+
+        with mock.patch.object(GatewayServer, "__init__", without):
+            alone = server.listen(0, gw, "x" * 40)
+        self.assertEqual(len(alone), 1)
+        alone[0].server_close()
+
+    def test_keys_go_into_the_tunnel_itself_and_nowhere_else(self):
+        port = self.raw()
+        tunnel = sshlink.Tunnel(sshlink.Target("10.0.0.7", "me"), 8700)
+        tunnel.local_port = port
+        for process, good in ((mock.Mock(pid=os.getpid(), poll=lambda: None), True), (mock.Mock(pid=os.getpid(), poll=lambda: 255), False), (None, False),
+                              (mock.Mock(pid=os.getppid(), poll=lambda: None), not windows.NT)):       # on Windows two programs can share a port
+            tunnel.proc = process
+            if good:
+                tunnel.connect(5).close()
+            else:
+                with self.assertRaises(ConnectionError):
+                    tunnel.connect(5)
 
 
 class ServerTests(unittest.TestCase):
@@ -965,7 +1144,7 @@ case "$*" in
   *usermod*|*systemctl*) printf '#!/bin/sh\necho 27.0\n' > "$spark/bin/docker"; chmod +x "$spark/bin/docker" ;;
 esac
 case "$*" in
-  *systemd-run*systemctl\ reboot*) touch "$spark/rebooting" ;;
+  *systemd-run*systemctl\\ reboot*) touch "$spark/rebooting" ;;
 esac
 case "$*" in
   *apt-get*install*tmux*) printf '#!/bin/sh\n' > "$spark/bin/tmux"; chmod +x "$spark/bin/tmux"; echo "Setting up tmux (3.4-1) ..." ;;
@@ -1013,6 +1192,8 @@ class StandInSpark:
     """A made-up Spark on this machine: a home folder, a few programs, and an `ssh` that leads to it."""
 
     def __init__(self, case: unittest.TestCase) -> None:
+        if not POSIX:
+            case.skipTest("the stand-in Spark needs a POSIX shell; packaging/windows/check_spark.py goes this way on Windows, with a real one")
         self.root = Path(tempfile.mkdtemp(prefix="gw-spark-"))
         case.addCleanup(shutil.rmtree, str(self.root), True)
         self.home = self.root / "home"

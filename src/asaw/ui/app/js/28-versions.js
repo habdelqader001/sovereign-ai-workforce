@@ -13,8 +13,9 @@
     for (let i = 0; i < 3; i++) { if (x[i] !== y[i]) return x[i] > y[i]; }
     return false;
   }
-  // The Mac app replaces itself with newer versions (gateway/appupdate.py); null when the dashboard does not run from it.
-  function gwMacApp() { const a = gw.info && gw.info.app_update; return a && a.app ? a : null; }
+  // The Mac or Windows app replaces itself with newer versions (gateway/appupdate.py); null when the dashboard does not run from one.
+  function gwOwnApp() { const a = gw.info && gw.info.app_update; return a && a.app ? a : null; }
+  function swAppName() { const a = gwOwnApp(); return a && a.what ? String(a.what) : "Mac app"; }
   function swShown() { return state.mode === "gateway" && (gwHas("releases") || gwHas("update")); }
 
   // What is installed and what could be: one answer for the dialog, the menu, the Overview and Spark health.
@@ -23,11 +24,11 @@
   // version (verified), or its own version file names one (a build that was never published). An older
   // published version is never offered as an update to a build that names a newer one.
   function swStatus(full) {
-    const V = full || gwVersions(), u = gwUpdateHint(), a = (full && full.mac_app && full.mac_app.app ? full.mac_app : null) || gwMacApp();
+    const V = full || gwVersions(), u = gwUpdateHint(), a = (full && full.own_app && full.own_app.app ? full.own_app : null) || gwOwnApp();
     const d = V.dashboard || {}, sp = V.spark || {}, conn = gwConn().state === "connected", latest = V.latest ? String(V.latest) : null;
     const s = { latest: latest, conn: conn, name: gwSparkName(), checking: !!V.checking, error: V.error ? String(V.error) : "", trusted: V.trusted !== false,
       spark: { version: null, verified: false, dev: false, target: null, install: null },
-      own: { version: (a ? a.version : d.version) || null, kind: a ? "app" : "dashboard", dev: !!d.working_copy, target: null, busy: null },
+      own: { version: (a ? a.version : d.version) || null, kind: a ? "app" : "dashboard", dev: !!d.working_copy, target: null, busy: null, problem: a && a.error ? String(a.error) : "" },
       sync: null, state: "current" };
     if (conn) {
       if (!u) s.checking = true;
@@ -130,7 +131,7 @@
       out.push(check(true));
       out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(sw.error || s.error)); }));
     } else if (s.state === "offline") {
-      out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? "Mac app" : "dashboard") + " is version " + s.own.version + "." : null));
+      out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? swAppName() : "dashboard") + " is version " + s.own.version + "." : null));
       out.push(check(true));
     } else if (s.state === "unverified") {
       out.push(swHero("warn", "alert", "Version not verified", "The software on " + s.name + " matches no published version."));
@@ -142,9 +143,10 @@
       out.push(swHero("ok", "st-done", "Up to date", installed ? "Version " + installed : null));
       out.push(check(false));
     }
+    if (s.own.problem && !s.own.busy && !checking) out.push(h("p", { class: "sw-note", role: "status" }, s.own.problem));
     // the parts only when they differ: a summary, never a table of everything
     if (s.conn && s.spark.version && s.own.version && s.spark.version !== s.own.version && !checking) {
-      out.push(kv([[s.name, s.spark.version], [s.own.kind === "app" ? "This Mac app" : "This dashboard", s.own.version]], "sw-parts"));
+      out.push(kv([[s.name, s.spark.version], ["This " + (s.own.kind === "app" ? swAppName() : "dashboard"), s.own.version]], "sw-parts"));
     }
     if (s.sync && !s.sync.standard && !checking) {
       out.push(h("p", { class: "sw-note" }, "This computer's copy differs from " + s.name + ". ", linkBtn("sw-sync-hint", "Advanced", function () { sw.view = "advanced"; swDraw(); })));
@@ -247,7 +249,7 @@
   }
   function swAdvanced() {
     const data = sw.data || {}, V = gwVersions(), s = swStatus(sw.data || undefined), sp = V.spark || {}, d = (sw.data && sw.data.dashboard) || V.dashboard || {};
-    const a = (sw.data && sw.data.mac_app && sw.data.mac_app.app ? sw.data.mac_app : null) || gwMacApp();
+    const a = (sw.data && sw.data.own_app && sw.data.own_app.app ? sw.data.own_app : null) || gwOwnApp();
     const u = gwUpdateHint(), msg = h("p", { class: "form-msg", role: "alert" });
     const toggle = function (id, label, tip, on, disabled, send, back) {
       const box = h("input", { type: "checkbox", id: id });
@@ -262,12 +264,12 @@
       kv([
         [s.conn ? s.name : "Spark", !s.conn ? h("span", { class: "muted" }, "Not connected") : [s.spark.version || "Unknown", h("span", { class: "muted" }, s.spark.verified ? " · published release" : s.spark.dev ? " · not a published release" : "")]],
         sp.build ? ["Build", h("span", { class: "mono xs" }, String(sp.build).slice(0, 16))] : null,
-        [a ? "This Mac app" : "This dashboard", [s.own.version || "Unknown", h("span", { class: "muted" }, d.working_copy ? " · runs from a working copy" : a && a.can === false && a.why_not ? " · " + String(a.why_not) : "")]],
+        ["This " + (a ? swAppName() : "dashboard"), [s.own.version || "Unknown", h("span", { class: "muted" }, d.working_copy ? " · runs from a working copy" : a && a.can === false && a.why_not ? " · " + String(a.why_not) : "")]],
         ["Latest release", s.latest || h("span", { class: "muted" }, "None known")],
         ["Last checked", data.checked ? timeEl(new Date(data.checked * 1000).toISOString(), true) : h("span", { class: "muted" }, "Never")]]),
       gwHas("releases") ? h("div", { class: "stack g2" },
         toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
-        a ? toggle("sw-app-auto", "Update the Mac app automatically", "A new version is downloaded and checked (signed by the publisher, accepted by Apple), then the app restarts as it once the dashboard has not been used for ten minutes.",
+        a ? toggle("sw-app-auto", "Update the " + swAppName() + " automatically", "A new version is downloaded and checked (signed by the publisher" + (gwOnWindows() ? "" : ", accepted by Apple") + "), then the app restarts as it once the dashboard has not been used for ten minutes.",
           a.auto !== false, !a.can, function (on) { return gwCall("/gateway/app-update/auto", { on: on }); }, function (v) { a.auto = v; }) : null) : null,
       sync ? h("div", { class: "sw-sync" },
         h("div", { class: "stack" }, h("span", { class: "sw-sync-title" }, "Sync from this computer"),

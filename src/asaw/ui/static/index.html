@@ -3279,8 +3279,9 @@ p.sa-meta { margin: 0; white-space: normal; }
     if (!res.ok) throw ApiError(detailText(data) || "The request failed.", res.status, res.status === 401 ? "auth" : "http", data);
     return data;
   }
-  // How this person starts the dashboard: with the Mac app, or with the launcher in a downloaded folder.
+  // How this person starts the dashboard: with the Mac or Windows app, or with the launcher in a downloaded folder.
   function gwFromApp() { return !!(gw.info && gw.info.gateway && gw.info.gateway.opened_by === "app"); }
+  function gwOnWindows() { return !!(gw.info && gw.info.gateway && gw.info.gateway.system === "windows"); }
   function gwOpenAgain() { return gwFromApp() ? "Open the Sovereign AI Workforce app again." : "Open the dashboard from the launcher again."; }
   // The gateway words its own refusals for the reader, so the status code adds nothing.
   function gwErr(err) { return err && err.name === "ApiError" && err.status >= 400 && err.status < 500 ? String(err.message) : errText(err); }
@@ -3317,7 +3318,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   function gwSparkName() { const s = gwConn().spark; return s && s.name ? String(s.name) : "the Spark"; }
   function gwKeysPlace() {
     const k = gw.info && gw.info.gateway ? gw.info.gateway.keys_kept_in : "";
-    return k === "keychain" ? "this computer's keychain" : k === "file" ? "a private file on this computer" : "this computer";
+    return k === "keychain" ? "this computer's keychain" : k === "credential_manager" ? "Windows Credential Manager" : k === "file" ? "a private file on this computer" : "this computer";
   }
 
   // ---- keeping in step with the gateway
@@ -3495,7 +3496,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     const out = [];
     if (gw.launchError) out.push(callout("warn", h("p", null, gw.launchError)));
     out.push(callout("info", [h("p", null, h("strong", null, "This browser is not signed in.")),
-      gwFromApp() ? h("p", null, "Choose Open Dashboard from the app's icon in the menu bar. It signs this browser in; no key is typed.")
+      gwFromApp() ? h("p", null, "Choose Open Dashboard from the app's icon " + (gwOnWindows() ? "next to the clock" : "in the menu bar") + ". It signs this browser in; no key is typed.")
         : h("p", null, "Open the dashboard with its launcher, or run ", code("./open-dashboard.command"), " in its folder. It signs this browser in; no key is typed.")]));
     out.push(h("div", { class: "row" }, btn("Check again", function () { gwRefresh(); }, { icon: "refresh" })));
     return out;
@@ -4096,8 +4097,9 @@ p.sa-meta { margin: 0; white-space: normal; }
     for (let i = 0; i < 3; i++) { if (x[i] !== y[i]) return x[i] > y[i]; }
     return false;
   }
-  // The Mac app replaces itself with newer versions (gateway/appupdate.py); null when the dashboard does not run from it.
-  function gwMacApp() { const a = gw.info && gw.info.app_update; return a && a.app ? a : null; }
+  // The Mac or Windows app replaces itself with newer versions (gateway/appupdate.py); null when the dashboard does not run from one.
+  function gwOwnApp() { const a = gw.info && gw.info.app_update; return a && a.app ? a : null; }
+  function swAppName() { const a = gwOwnApp(); return a && a.what ? String(a.what) : "Mac app"; }
   function swShown() { return state.mode === "gateway" && (gwHas("releases") || gwHas("update")); }
 
   // What is installed and what could be: one answer for the dialog, the menu, the Overview and Spark health.
@@ -4106,11 +4108,11 @@ p.sa-meta { margin: 0; white-space: normal; }
   // version (verified), or its own version file names one (a build that was never published). An older
   // published version is never offered as an update to a build that names a newer one.
   function swStatus(full) {
-    const V = full || gwVersions(), u = gwUpdateHint(), a = (full && full.mac_app && full.mac_app.app ? full.mac_app : null) || gwMacApp();
+    const V = full || gwVersions(), u = gwUpdateHint(), a = (full && full.own_app && full.own_app.app ? full.own_app : null) || gwOwnApp();
     const d = V.dashboard || {}, sp = V.spark || {}, conn = gwConn().state === "connected", latest = V.latest ? String(V.latest) : null;
     const s = { latest: latest, conn: conn, name: gwSparkName(), checking: !!V.checking, error: V.error ? String(V.error) : "", trusted: V.trusted !== false,
       spark: { version: null, verified: false, dev: false, target: null, install: null },
-      own: { version: (a ? a.version : d.version) || null, kind: a ? "app" : "dashboard", dev: !!d.working_copy, target: null, busy: null },
+      own: { version: (a ? a.version : d.version) || null, kind: a ? "app" : "dashboard", dev: !!d.working_copy, target: null, busy: null, problem: a && a.error ? String(a.error) : "" },
       sync: null, state: "current" };
     if (conn) {
       if (!u) s.checking = true;
@@ -4213,7 +4215,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       out.push(check(true));
       out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(sw.error || s.error)); }));
     } else if (s.state === "offline") {
-      out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? "Mac app" : "dashboard") + " is version " + s.own.version + "." : null));
+      out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? swAppName() : "dashboard") + " is version " + s.own.version + "." : null));
       out.push(check(true));
     } else if (s.state === "unverified") {
       out.push(swHero("warn", "alert", "Version not verified", "The software on " + s.name + " matches no published version."));
@@ -4225,9 +4227,10 @@ p.sa-meta { margin: 0; white-space: normal; }
       out.push(swHero("ok", "st-done", "Up to date", installed ? "Version " + installed : null));
       out.push(check(false));
     }
+    if (s.own.problem && !s.own.busy && !checking) out.push(h("p", { class: "sw-note", role: "status" }, s.own.problem));
     // the parts only when they differ: a summary, never a table of everything
     if (s.conn && s.spark.version && s.own.version && s.spark.version !== s.own.version && !checking) {
-      out.push(kv([[s.name, s.spark.version], [s.own.kind === "app" ? "This Mac app" : "This dashboard", s.own.version]], "sw-parts"));
+      out.push(kv([[s.name, s.spark.version], ["This " + (s.own.kind === "app" ? swAppName() : "dashboard"), s.own.version]], "sw-parts"));
     }
     if (s.sync && !s.sync.standard && !checking) {
       out.push(h("p", { class: "sw-note" }, "This computer's copy differs from " + s.name + ". ", linkBtn("sw-sync-hint", "Advanced", function () { sw.view = "advanced"; swDraw(); })));
@@ -4330,7 +4333,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   }
   function swAdvanced() {
     const data = sw.data || {}, V = gwVersions(), s = swStatus(sw.data || undefined), sp = V.spark || {}, d = (sw.data && sw.data.dashboard) || V.dashboard || {};
-    const a = (sw.data && sw.data.mac_app && sw.data.mac_app.app ? sw.data.mac_app : null) || gwMacApp();
+    const a = (sw.data && sw.data.own_app && sw.data.own_app.app ? sw.data.own_app : null) || gwOwnApp();
     const u = gwUpdateHint(), msg = h("p", { class: "form-msg", role: "alert" });
     const toggle = function (id, label, tip, on, disabled, send, back) {
       const box = h("input", { type: "checkbox", id: id });
@@ -4345,12 +4348,12 @@ p.sa-meta { margin: 0; white-space: normal; }
       kv([
         [s.conn ? s.name : "Spark", !s.conn ? h("span", { class: "muted" }, "Not connected") : [s.spark.version || "Unknown", h("span", { class: "muted" }, s.spark.verified ? " · published release" : s.spark.dev ? " · not a published release" : "")]],
         sp.build ? ["Build", h("span", { class: "mono xs" }, String(sp.build).slice(0, 16))] : null,
-        [a ? "This Mac app" : "This dashboard", [s.own.version || "Unknown", h("span", { class: "muted" }, d.working_copy ? " · runs from a working copy" : a && a.can === false && a.why_not ? " · " + String(a.why_not) : "")]],
+        ["This " + (a ? swAppName() : "dashboard"), [s.own.version || "Unknown", h("span", { class: "muted" }, d.working_copy ? " · runs from a working copy" : a && a.can === false && a.why_not ? " · " + String(a.why_not) : "")]],
         ["Latest release", s.latest || h("span", { class: "muted" }, "None known")],
         ["Last checked", data.checked ? timeEl(new Date(data.checked * 1000).toISOString(), true) : h("span", { class: "muted" }, "Never")]]),
       gwHas("releases") ? h("div", { class: "stack g2" },
         toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
-        a ? toggle("sw-app-auto", "Update the Mac app automatically", "A new version is downloaded and checked (signed by the publisher, accepted by Apple), then the app restarts as it once the dashboard has not been used for ten minutes.",
+        a ? toggle("sw-app-auto", "Update the " + swAppName() + " automatically", "A new version is downloaded and checked (signed by the publisher" + (gwOnWindows() ? "" : ", accepted by Apple") + "), then the app restarts as it once the dashboard has not been used for ten minutes.",
           a.auto !== false, !a.can, function (on) { return gwCall("/gateway/app-update/auto", { on: on }); }, function (v) { a.auto = v; }) : null) : null,
       sync ? h("div", { class: "sw-sync" },
         h("div", { class: "stack" }, h("span", { class: "sw-sync-title" }, "Sync from this computer"),
@@ -4680,7 +4683,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     ] : []).concat(gwCanRestart() ? [
       { label: "Restart this Spark…", icon: "power", onSelect: gwRestartOpen, tip: "Restarts " + gwSparkName() + " with your password on it, then starts the AI Workforce again and reconnects." }
     ] : []).concat([
-      { label: "Sign out of this browser", icon: "signout", onSelect: function () { signOut(); }, tip: "Ends this browser's session with the gateway. Open the dashboard from " + (gwFromApp() ? "its menu bar icon" : "the launcher") + " to sign in again." }
+      { label: "Sign out of this browser", icon: "signout", onSelect: function () { signOut(); }, tip: "Ends this browser's session with the gateway. Open the dashboard from " + (!gwFromApp() ? "the launcher" : gwOnWindows() ? "its icon next to the clock" : "its menu bar icon") + " to sign in again." }
     ]) : [
       { label: "Sign out", icon: "signout", onSelect: function () { signOut("You are signed out. The API token was removed from this tab.", false); } }
     ]);

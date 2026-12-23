@@ -28,8 +28,9 @@
     if (!res.ok) throw ApiError(detailText(data) || "The request failed.", res.status, res.status === 401 ? "auth" : "http", data);
     return data;
   }
-  // How this person starts the dashboard: with the Mac app, or with the launcher in a downloaded folder.
+  // How this person starts the dashboard: with the Mac or Windows app, or with the launcher in a downloaded folder.
   function gwFromApp() { return !!(gw.info && gw.info.gateway && gw.info.gateway.opened_by === "app"); }
+  function gwOnWindows() { return !!(gw.info && gw.info.gateway && gw.info.gateway.system === "windows"); }
   function gwOpenAgain() { return gwFromApp() ? "Open the Sovereign AI Workforce app again." : "Open the dashboard from the launcher again."; }
   // The gateway words its own refusals for the reader, so the status code adds nothing.
   function gwErr(err) { return err && err.name === "ApiError" && err.status >= 400 && err.status < 500 ? String(err.message) : errText(err); }
@@ -66,7 +67,7 @@
   function gwSparkName() { const s = gwConn().spark; return s && s.name ? String(s.name) : "the Spark"; }
   function gwKeysPlace() {
     const k = gw.info && gw.info.gateway ? gw.info.gateway.keys_kept_in : "";
-    return k === "keychain" ? "this computer's keychain" : k === "file" ? "a private file on this computer" : "this computer";
+    return k === "keychain" ? "this computer's keychain" : k === "credential_manager" ? "Windows Credential Manager" : k === "file" ? "a private file on this computer" : "this computer";
   }
 
   // ---- keeping in step with the gateway
@@ -244,7 +245,7 @@
     const out = [];
     if (gw.launchError) out.push(callout("warn", h("p", null, gw.launchError)));
     out.push(callout("info", [h("p", null, h("strong", null, "This browser is not signed in.")),
-      gwFromApp() ? h("p", null, "Choose Open Dashboard from the app's icon in the menu bar. It signs this browser in; no key is typed.")
+      gwFromApp() ? h("p", null, "Choose Open Dashboard from the app's icon " + (gwOnWindows() ? "next to the clock" : "in the menu bar") + ". It signs this browser in; no key is typed.")
         : h("p", null, "Open the dashboard with its launcher, or run ", code("./open-dashboard.command"), " in its folder. It signs this browser in; no key is typed.")]));
     out.push(h("div", { class: "row" }, btn("Check again", function () { gwRefresh(); }, { icon: "refresh" })));
     return out;

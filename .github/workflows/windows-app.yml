@@ -1,0 +1,158 @@
+name: windows app
+# Builds the Windows app and its installer on a clean Windows and tries them on others: installs it, starts it, quits it,
+# installs over it and removes it; sets up and updates a stand-in for a Spark with it; lets it replace itself.
+# On a push it is signed with a certificate made on the spot: a test, kept with the run and never published. Started by
+# hand with "signed", it is made to be published, and signed with what the environment "windows-signing" holds:
+#   ESIGNER_USERNAME, ESIGNER_PASSWORD, ESIGNER_TOTP_SECRET     a certificate of SSL.com with its key in their cloud, or
+#   WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD           a certificate with its key as a file (.pfx), base64
+# scripts/make_release.py publish then adds the installer of the same commit to the release, and the zip of the same
+# app, which installed apps download to update themselves.
+on:
+  push:
+    branches: [main]
+    paths: ["packaging/windows/**", "packaging/shared.py", "scripts/build_windows_app.py", "src/asaw/gateway/**", "src/asaw/version.py", ".github/workflows/windows-app.yml"]
+  workflow_dispatch:
+    inputs:
+      signed:
+        description: Make it to be published, and sign it
+        type: boolean
+        default: false
+      unsigned:
+        description: Make it to be published without a certificate (Windows warns everybody who opens it)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+env:
+  KIND: ${{ inputs.signed && 'signed' || inputs.unsigned && 'unsigned' || 'test' }}
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    environment: ${{ inputs.signed && 'windows-signing' || '' }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: A certificate for this test
+        if: ${{ env.KIND == 'test' }}
+        shell: pwsh
+        run: '"CERTIFICATE=$(packaging/windows/certificate.ps1 -Test)" >> $env:GITHUB_ENV'
+      - name: The publisher's certificate
+        if: ${{ env.KIND == 'signed' }}
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          "CERTIFICATE=$(packaging/windows/certificate.ps1)" >> $env:GITHUB_ENV
+          "TIMESTAMP=$(if ($env:ESIGNER_USERNAME) { 'http://ts.ssl.com' } else { 'http://timestamp.digicert.com' })" >> $env:GITHUB_ENV
+      - name: Build
+        shell: pwsh
+        run: |
+          $more = @()
+          if ($env:KIND -ne "test") { $more += "--release" }
+          if ($env:CERTIFICATE) { $more += "--certificate", $env:CERTIFICATE }
+          if ($env:TIMESTAMP) { $more += "--timestamp", $env:TIMESTAMP }
+          python scripts/build_windows_app.py --out dist/app @more
+      - name: Windows trusts the signatures
+        if: ${{ env.KIND != 'unsigned' }}
+        shell: pwsh
+        run: |
+          foreach ($file in "dist/app/Sovereign-AI-Workforce-Setup.exe", "dist/app/Sovereign AI Workforce/Sovereign AI Workforce.exe") {
+            $found = Get-AuthenticodeSignature $file
+            "{0}: {1}, {2}, time-stamped by {3}" -f (Split-Path $file -Leaf), $found.Status, $found.SignerCertificate.Subject, $found.TimeStamperCertificate.Subject
+            if ($found.Status -ne "Valid" -or -not $found.TimeStamperCertificate) { throw "This signature would not do." }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-app-${{ env.KIND }}
+          path: |
+            dist/app/Sovereign-AI-Workforce-Setup.exe
+            dist/app/Sovereign-AI-Workforce-Windows.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  installer:
+    # Windows Server 2022 is built like Windows 10, 2025 like Windows 11; the last one is Windows 11 on an Arm processor
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-app-${{ env.KIND }}
+          path: dist
+      - name: This machine trusts the test's certificate
+        if: ${{ env.KIND == 'test' }}
+        shell: pwsh
+        run: packaging/windows/certificate.ps1 -Trust dist/Sovereign-AI-Workforce-Setup.exe
+      - run: python packaging/windows/check_app.py dist/Sovereign-AI-Workforce-Setup.exe
+      - name: The same for a person without administrator rights
+        shell: pwsh
+        run: packaging/windows/as_another_person.ps1 python packaging/windows/check_app.py dist/Sovereign-AI-Workforce-Setup.exe
+
+  spark:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-app-${{ env.KIND }}
+          path: dist
+      - name: A Linux to stand in for a Spark
+        shell: pwsh
+        run: |
+          Expand-Archive dist/Sovereign-AI-Workforce-Windows.zip dist/app
+          Stop-Service sshd -ErrorAction SilentlyContinue      # GitHub's machine answers SSH itself; the Linux needs that port
+          wsl --set-default-version 1
+          wsl --install -d Ubuntu-24.04 --no-launch --web-download
+      - run: python packaging/windows/check_spark.py "dist/app/Sovereign AI Workforce"
+
+  update:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-app-${{ env.KIND }}
+          path: dist
+      - name: This machine trusts the test's certificate
+        if: ${{ env.KIND == 'test' }}
+        shell: pwsh
+        run: packaging/windows/certificate.ps1 -Trust dist/Sovereign-AI-Workforce-Setup.exe
+      - run: Expand-Archive dist/Sovereign-AI-Workforce-Windows.zip dist/app
+      - run: python packaging/windows/check_update.py "dist/app/Sovereign AI Workforce"
+      - name: Two people on one PC
+        shell: pwsh
+        run: |
+          $app = "dist/app/Sovereign AI Workforce"
+          python packaging/windows/check_two_people.py first $app; if ($LASTEXITCODE) { exit 1 }
+          packaging/windows/as_another_person.ps1 python packaging/windows/check_two_people.py second $app; if ($LASTEXITCODE) { exit 1 }
+          python packaging/windows/check_two_people.py leave $app

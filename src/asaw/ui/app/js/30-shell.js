@@ -299,7 +299,7 @@
     ] : []).concat(gwCanRestart() ? [
       { label: "Restart this Spark…", icon: "power", onSelect: gwRestartOpen, tip: "Restarts " + gwSparkName() + " with your password on it, then starts the AI Workforce again and reconnects." }
     ] : []).concat([
-      { label: "Sign out of this browser", icon: "signout", onSelect: function () { signOut(); }, tip: "Ends this browser's session with the gateway. Open the dashboard from " + (gwFromApp() ? "its menu bar icon" : "the launcher") + " to sign in again." }
+      { label: "Sign out of this browser", icon: "signout", onSelect: function () { signOut(); }, tip: "Ends this browser's session with the gateway. Open the dashboard from " + (!gwFromApp() ? "the launcher" : gwOnWindows() ? "its icon next to the clock" : "its menu bar icon") + " to sign in again." }
     ]) : [
       { label: "Sign out", icon: "signout", onSelect: function () { signOut("You are signed out. The API token was removed from this tab.", false); } }
     ]);

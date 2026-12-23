@@ -3,13 +3,14 @@
 [Back to the documentation](README.md)
 
 Everything binds to loopback on the Spark. A small **local gateway** on your own computer does the
-rest, so there is no tunnel to open and no token to copy:
+rest, so there is no tunnel to open and no token to copy. The apps for Mac and Windows start it; from the project's
+folder on a Mac it is
 
 ```bash
 ./open-dashboard.command        # or: PYTHONPATH=src python3 -m asaw.gateway
 ```
 
-It needs nothing installed (standard-library Python 3.9 or later) and does this:
+It is the same program on both systems, needs nothing installed (standard-library Python 3.9 or later) and does this:
 
 1. **Finds DGX Sparks.** Sparks this computer already signs in to (NVIDIA Sync writes them into the
    SSH configuration) are recognised by their pinned SSH host key wherever they are on the network;
@@ -21,8 +22,8 @@ It needs nothing installed (standard-library Python 3.9 or later) and does this:
    password. With **"Set up the AI Workforce on it if it is not there"** ticked (the default), a
    Spark without the app is set up right after the sign-in, with no further question: see below.
 3. **Takes care of the API keys.** It reads the Spark's two keys over SSH (creating them the way
-   `scripts/bootstrap.sh` does if they are missing), keeps them in the macOS keychain, opens the
-   tunnel itself and adds the keys to each request on the way to the Spark. The browser gets a
+   `scripts/bootstrap.sh` does if they are missing), keeps them in the macOS keychain or in
+   Windows Credential Manager, opens the tunnel itself and adds the keys to each request on the way to the Spark. The browser gets a
    session cookie that page scripts cannot read. No key is ever in the page, its storage or its
    address.
 4. **Starts the system if the Spark was restarted** and shows the
@@ -58,8 +59,8 @@ It needs nothing installed (standard-library Python 3.9 or later) and does this:
    (`sudo dpkg --configure -a`), only when you tick it: it can take several minutes, restarts
    Docker (a loaded model stops), and a new kernel or driver in it needs a restart of the Spark.
 
-   If a file `team_ssh_key.pub` with one SSH public key is in the gateway's private folder
-   (`~/.config/sovereign-ai-gateway`), Connect and Reconnect also offer, unticked, to let that key log in to your
+   If a file `team_ssh_key.pub` with one SSH public key is in the gateway's
+   [private folder](installation.md#what-the-app-puts-on-your-computer), Connect and Reconnect also offer, unticked, to let that key log in to your
    account on the Spark. It is added only after the Spark has joined, and every Disconnect removes it first. Without
    that file nothing of this is shown.
 
@@ -87,10 +88,13 @@ python3 -m asaw.gateway url         # a one-time sign-in link for another browse
 python3 -m asaw.gateway stop        # stop it
 python3 -m asaw.gateway restart     # stop it and start it again; browsers stay signed in
 python3 -m asaw.gateway forget ID   # remove a Spark's saved keys from this computer
+python3 -m asaw.gateway erase       # remove everything it keeps on this computer
 ```
 
-The gateway listens on `http://localhost:8780`, on this computer only, and keeps its state in
-`~/.config/sovereign-ai-gateway` (mode 700; no API key is stored there).
+The gateway listens on `http://localhost:8780`, on this computer only, or on the next free port. Its state is in its
+[private folder](installation.md#what-the-app-puts-on-your-computer), which only your account can open. No API key is stored there.
+
+What only Windows needs is in `src/asaw/gateway/windows.py`.
 
 **Without the gateway** the dashboard still works the direct way: open a tunnel
 (`ssh -N -L 8700:127.0.0.1:8700 my-spark`), open `http://localhost:8700/`

@@ -3,7 +3,9 @@
 [Back to the documentation](README.md)
 
 The project is a Python package (`src/asaw`) that runs on a DGX Spark, a dashboard, and a gateway that runs on the user's
-computer and connects the two. The gateway uses the standard library only (Python 3.9 or later).
+computer and connects the two. The gateway uses the standard library only (Python 3.9 or later) and is the same on a Mac and on
+Windows. The apps in `packaging/` (`mac/main.swift`, `windows/App.cs`) only start it, open the browser and quit; a change to one
+belongs in the other.
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.lock && .venv/bin/pip install --no-deps -e .
@@ -56,8 +58,11 @@ is read from disk on every load, so a rebuilt file is live without restarting th
 .venv/bin/python -m pytest tests/integration -rs      # real sandbox + live endpoint; skips are reported with a reason
 ASAW_RUN_E2E=1 .venv/bin/python -m pytest tests/integration -k end_to_end   # two multi-minute jobs on the model
 PYTHONPATH=src python3 -m unittest tests.unit.test_gateway tests.unit.test_gateway_update tests.unit.test_gateway_releases \
-    tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale   # the local gateway and its updater, on the laptop itself (no packages needed)
+    tests.unit.test_gateway_appupdate tests.unit.test_gateway_tailscale tests.unit.test_gateway_windows   # the local gateway and its updater, on the laptop itself (no packages needed)
 ```
+
+GitHub runs the gateway's tests on macOS and Windows. Those that need a Unix shell are skipped on Windows;
+`packaging/windows/check_spark.py` covers them there.
 
 The two end-to-end jobs are the built-in example and a job over a Word file, a workbook, an archive
 and a picture of text: the files are parsed in the parser container, the picture is read by the
@@ -90,6 +95,25 @@ Dashboards accept only versions signed with that key. If it is lost, existing us
 dashboard again. To replace it, publish a version signed with the old key whose `release_signers` also
 lists the new one.
 
+GitHub builds, signs and tests both apps. `publish` takes only apps made from the same commit, and checks them again:
+
+```bash
+git push                                                                       # then wait for the workflow "tests"
+gh workflow run mac-app.yml -f signed=true
+gh workflow run windows-app.yml -f signed=true                                 # and wait for both
+scripts/make_release.py publish                                                # checks, asks, publishes
+```
+
+| In the release | For |
+| --- | --- |
+| `Sovereign-AI-Workforce.dmg`, `Sovereign-AI-Workforce-Setup.exe` | People: the download for Mac and for Windows |
+| `Sovereign-AI-Workforce.zip`, `Sovereign-AI-Workforce-Windows.zip` | Installed apps, which replace themselves with it |
+| `app.tar.gz` | The Sparks, by way of the dashboard |
+| `release.json`, `release.json.sig` | The signed list: the version, its notes, and the SHA-256 of every file and of both apps |
+| `dashboard.tar.gz` | The project's folder, to run the dashboard from Terminal |
+
+A workflow that is missing leaves its app out of the release, and `publish` says so before it asks.
+
 ### The signed Mac app
 
 ```bash
@@ -100,16 +124,42 @@ packaging/mac/check_app.py "dist/v1.0.0/Sovereign AI Workforce.app"            #
 For other people it must be signed with a *Developer ID Application* certificate (Apple Developer Program)
 and checked by Apple, or macOS refuses to open it. GitHub does that and makes the disk image. What it
 needs for that is put there once, and again when the certificate or the key is replaced, with
-`packaging/mac/store_signing_secrets.sh`. Then, for each version:
+`packaging/mac/store_signing_secrets.sh`. Before it is published, the image is compared with the signed
+list of the version. Do not make it on a company's Mac: data protection software there may encrypt what
+is copied onto a disk image (`build_mac_app.py` notices that and stops).
 
-```bash
-gh workflow run mac-app.yml -f signed=true                                     # after the commit was pushed
-scripts/make_release.py publish                                                # adds that image, and the zip apps update themselves from
+### The signed Windows app
+
+It is built on Windows with Python and [Inno Setup 6](https://jrsoftware.org/isinfo.php), or on GitHub with
+`gh workflow run windows-app.yml`.
+
+```powershell
+python scripts/build_windows_app.py --no-setup                                 # only the app's folder, to try it on this PC
+python packaging/windows/check_app.py "dist/v1.2.0/Sovereign AI Workforce"     # start it, look, quit it
 ```
 
-Before it is published, the image is compared with the signed list of the version. Do not make it on a
-company's Mac: data protection software there may encrypt what is copied onto a disk image
-(`build_mac_app.py` notices that and stops).
+The workflow tests the result on Windows Server 2022 and 2025 and Windows 11 on Arm:
+
+| | |
+| --- | --- |
+| `check_app.py` | Installs it, starts and quits it, installs over it while it runs, removes it |
+| `check_spark.py` | A Linux in WSL stands in for a Spark: found, signed in to with a password, set up, connected, updated, forgotten |
+| `check_update.py` | The app replaces itself, also on another disk; a version that does not start is undone, a folder in use is left alone |
+| `check_two_people.py` | Two people on one PC, each with a dashboard of their own |
+
+**Signing.** Without a certificate, Windows warns everybody who opens the installer. The workflow takes one from SSL.com's eSigner
+or a `.pfx` file. Store it once, and again when it is replaced; the publisher's name must stay the same, or installed apps refuse
+the update:
+
+```bash
+packaging/windows/store_signing_secrets.sh                                     # asks for the eSigner account
+packaging/windows/store_signing_secrets.sh certificate.pfx                     # or a file
+```
+
+To publish without one, use `-f unsigned=true` and `scripts/make_release.py publish --unsigned-windows`.
+
+The versions of Python and OpenSSH inside the app are at the top of `scripts/build_windows_app.py`. Raise them when a new one
+closes a security hole.
 
 ## Python packages
 

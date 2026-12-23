@@ -27,7 +27,7 @@ const input = %s;
 const gw = { info: { releases: input.releases, update: input.update, app_update: input.app || null, connection: { state: input.connected === false ? "idle" : "connected" } } };
 function gwVersions() { return gw.info.releases || {}; }
 function gwUpdateHint() { return gw.info.update || null; }
-function gwMacApp() { const a = gw.info.app_update; return a && a.app ? a : null; }
+function gwOwnApp() { const a = gw.info.app_update; return a && a.app ? a : null; }
 function gwConn() { return gw.info.connection; }
 function gwSparkName() { return "spark"; }
 function gwCanUpdate() { return gwConn().state === "connected"; }
@@ -86,4 +86,8 @@ def test_what_the_page_says_about_versions():
     # the Mac app has a newer version of its own
     s = _status({"releases": releases("0.5.3", {"version": "0.5.3", "build": "a", "declared": "0.5.3"}, published), "update": COMPARED,
                  "app": {"app": True, "version": "0.5.3", "can": True, "available": "0.5.4", "state": "idle"}})
-    assert (s["state"], s["target"], s["own"]["kind"]) == ("available", "0.5.4", "app")
+    assert (s["state"], s["target"], s["own"]["kind"], s["own"]["problem"]) == ("available", "0.5.4", "app", "")
+    # ... which could not be put in place: the dialog says so
+    s = _status({"releases": releases("0.5.3", {"version": "0.5.3", "build": "a", "declared": "0.5.3"}, published), "update": COMPARED,
+                 "app": {"app": True, "version": "0.5.3", "can": True, "available": "0.5.4", "state": "ready", "ready": "0.5.4", "error": "It is tried again later."}})
+    assert (s["state"], s["own"]["problem"]) == ("available", "It is tried again later.")

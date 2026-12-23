@@ -1,6 +1,6 @@
 """The gateway's HTTP side: the dashboard page, a small API under /gateway, and the proxy to the Spark.
 
-It listens on 127.0.0.1 only. What protects it from other programs and web pages on this computer:
+It listens on this computer only (127.0.0.1 and ::1). What protects it from other programs and web pages on it:
 
   * Host header: only "localhost:<port>" and "127.0.0.1:<port>" are served, so a foreign name that
     was made to resolve to this computer (DNS rebinding) gets nothing.
@@ -14,11 +14,13 @@ It listens on 127.0.0.1 only. What protects it from other programs and web pages
 """
 from __future__ import annotations
 
+import errno
 import hmac
 import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -26,10 +28,10 @@ import time
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterable, Optional, Tuple
+from typing import Any, Iterable, List, Optional, Tuple
 from urllib.parse import urlsplit
 
-from . import __version__, install, releases
+from . import __version__, install, releases, windows
 from .core import TICKET_TTL, Gateway, is_approver_route
 from .store import SESSION_MAX_AGE, control_key, default_secret_store, home, write_private
 from .store import digest as store_digest
@@ -41,6 +43,7 @@ MAX_BODY = 2 * 1024 * 1024
 UPLOAD_ROUTE = re.compile(r"^/api/uploads/[A-Za-z0-9-]{1,40}/files(/[A-Za-z0-9][A-Za-z0-9._-]{0,79}/parts)?$")
 MAX_UPLOAD_BODY = 64 * 1024 * 1024
 DEFAULT_PORT = 8780
+QUESTION = re.compile(r"^[0-9a-f]{32}\Z")
 INDEX = Path(__file__).resolve().parents[1] / "ui" / "static" / "index.html"
 PAGE_POLICY = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
                "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -55,6 +58,13 @@ class _Reply(Exception):
         self.payload = {"detail": detail}
         if code:
             self.payload["gateway"] = code
+
+
+def proof(control: str, port: int, question: str) -> str:
+    """The answer to a question that only this person's own gateway can give, because it knows control.key. Whoever starts or
+    asks the gateway wants it before that key or the browser goes there: another program on this computer can sit on the
+    port. The port is part of the answer, so it cannot have the question answered by the real gateway on another one."""
+    return hmac.new(control.encode("utf-8"), ("asaw-gateway %d %s" % (port, question)).encode("utf-8"), "sha256").hexdigest()
 
 
 def approver_subject(body: bytes) -> dict:
@@ -74,15 +84,57 @@ def approver_subject(body: bytes) -> dict:
 
 class GatewayServer(ThreadingHTTPServer):
     daemon_threads = True
+    # No other program may listen on the same port at the same time. On Windows that is what "reuse the address" allows, so
+    # there the gateway asks for the opposite; elsewhere it only means that the port is free again at once after a restart.
+    allow_reuse_address, allow_reuse_port = not windows.NT, False
 
-    def __init__(self, port: int, gw: Gateway, control: str) -> None:
-        super().__init__(("127.0.0.1", port), Handler)
+    def server_bind(self) -> None:
+        if windows.NT:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)       # type: ignore[attr-defined]
+        super().server_bind()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):         # a browser that closes a connection is nothing to write down
+            super().handle_error(request, client_address)
+
+    def __init__(self, port: int, gw: Gateway, control: str, address: str = "127.0.0.1") -> None:
+        self.address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        super().__init__((address, port), Handler)
         self.gw = gw
         self.control = control
         self.port = self.server_address[1]
         self.hosts = {"localhost:%d" % self.port, "127.0.0.1:%d" % self.port}
         self.origins = {"http://" + host for host in self.hosts}
         self.index = INDEX
+
+
+NO_IPV6 = {getattr(errno, name) for name in ("EAFNOSUPPORT", "EADDRNOTAVAIL", "EPROTONOSUPPORT") if hasattr(errno, name)}
+
+
+def listen(port: int, gw: Gateway, control: str) -> List[GatewayServer]:
+    """The gateway on both addresses that "localhost" stands for. A browser tries ::1 first, so a program that sat there could
+    pass for the dashboard: it is both or none, but for a computer that has no IPv6. Raises OSError when a port is taken."""
+    first = GatewayServer(port, gw, control)
+    try:
+        return [first, GatewayServer(first.port, gw, control, "::1")]
+    except OSError as exc:
+        if exc.errno in NO_IPV6:
+            return [first]
+        first.server_close()
+        raise
+
+
+def taken(port: int) -> bool:
+    """Does something listen on this port already, on either address?"""
+    for family, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as sock:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE if windows.NT else socket.SO_REUSEADDR, 1)       # type: ignore[attr-defined]
+                sock.bind((address, port))
+        except OSError as exc:
+            if family == socket.AF_INET or exc.errno not in NO_IPV6:
+                return True
+    return False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -181,7 +233,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route(method)
         except _Reply as reply:
             self._json(reply.status, reply.payload)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:                                        # the browser has gone meanwhile
             self.close_connection = True
         except Exception as exc:                                       # reported in the log, never as a stack trace to the page
             self.server.gw.log("request_failed", path=urlsplit(self.path).path, error="%s: %s" % (type(exc).__name__, exc))
@@ -212,7 +264,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and path in ("/", "/index.html"):
             return self._page()
         if method == "GET" and path == "/healthz":
-            return self._json(200, {"ok": True, "service": "asaw-gateway", "version": __version__, "app": releases.version_of(install.source_root())})
+            said = {"ok": True, "service": "asaw-gateway", "version": __version__, "app": releases.version_of(install.source_root())}
+            question = self.headers.get("X-ASAW-Ask") or ""
+            if QUESTION.match(question):
+                said["proof"] = proof(self.server.control, self.server.port, question)
+            return self._json(200, said)
         if path.startswith("/gateway/control/"):
             return self._control(method, path)
         if not (path.startswith("/gateway/") or path.startswith("/api/")):
@@ -485,11 +541,18 @@ def serve(port: int = DEFAULT_PORT, root: Optional[Path] = None, announce: bool 
     """Run the gateway until it is told to stop. Returns a process exit code."""
     root = root or home()
     gw = Gateway(root, default_secret_store(root))
-    try:
-        server = GatewayServer(port, gw, control_key(root))
-    except OSError as exc:
-        print("The gateway could not listen on 127.0.0.1:%d (%s)." % (port, exc))
+    servers: List[GatewayServer] = []
+    for attempt in range(12 if windows.NT else 1):                # Windows gives the port of a gateway that has just ended free a moment later
+        try:
+            servers = listen(port, gw, control_key(root))
+            break
+        except OSError as exc:
+            why = exc
+            time.sleep(0.25 if windows.NT else 0)
+    if not servers:
+        print("The gateway could not listen on 127.0.0.1:%d (%s)." % (port, why))
         return 1
+    server = servers[0]
 
     def start_again(version: str) -> None:
         """Hand over to the gateway of another version: a helper stops this one and starts that one on the same port."""
@@ -500,7 +563,10 @@ def serve(port: int = DEFAULT_PORT, root: Optional[Path] = None, announce: bool 
         env = dict(os.environ, PYTHONPATH=here)                        # the helper is this version's code: it is known to work
         with open(str(root / "gateway.out"), "a", encoding="utf-8") as out:
             subprocess.Popen([sys.executable, "-m", "asaw.gateway", "restart", "--port", str(server.port), "--to", str(tree / "src")], env=env, cwd=str(root),
-                             stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+                             stdin=subprocess.DEVNULL, stdout=out, stderr=out, **windows.APART)
+
+    for other in servers[1:]:
+        threading.Thread(target=other.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True, name="second").start()
 
     gw.switcher = start_again
     gw.port = server.port
@@ -529,7 +595,10 @@ def serve(port: int = DEFAULT_PORT, root: Optional[Path] = None, announce: bool 
         server.serve_forever(poll_interval=0.3)
     finally:
         gw.close()
-        server.server_close()
+        for other in servers[1:]:
+            other.shutdown()
+        for one in servers:
+            one.server_close()
         try:
             runtime_path(root).unlink()
         except OSError:

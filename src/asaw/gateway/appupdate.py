@@ -15,24 +15,28 @@ The new app is put in place when nothing is under way on the Spark and no dashbo
 anything for a while, or at once when the person says so. A small helper outside the app does that: it
 lets the app quit (the app stops its gateway), moves the old app aside, puts the new one in its place
 and opens it. When the new one's gateway does not answer within two minutes, the old app goes back and
-that version is not tried again.
+that version is not tried again. When the app could not be replaced at all (something kept its files), the
+next try by itself is hours later, so that it does not quit and open again and again.
+
+The Windows app does the same with the means of Windows: winupdate.py has what is different there.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import plistlib
 import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import releases
+from . import releases, windows
+from .store import inner_folder, move, read_json, scratch, write_private
 
 APP_NAME = "Sovereign AI Workforce.app"         # the name inside the zip; the app on this Mac may have been renamed
 ZIP = "Sovereign-AI-Workforce.zip"
@@ -40,6 +44,8 @@ MAX_ZIP = 200 << 20
 IDLE = 600                 # no dashboard page has asked for anything this long: a restart bothers nobody
 TICK_EVERY = 60
 RETRY_EVERY = 900          # after a download that did not work
+RETRY_REFUSED = 86400      # after one that was not what it should be: the network can have changed it, or a virus scanner
+RETRY_SWAP = 6 * 3600      # after the app could not be replaced
 GIVE_UP_AFTER = 300        # the helper was started but this gateway still runs: the app did not quit
 
 _SHA = re.compile(r"^[0-9a-f]{64}\Z")
@@ -93,6 +99,9 @@ rm -rf "$previous"
 rmdir "$(dirname "$new")" 2>/dev/null
 say "done"
 '''
+
+
+DID_NOT_START = "it did not start"      # what the helper writes into "failed-<version>"
 
 
 class Refused(Exception):
@@ -176,8 +185,69 @@ def _download(url: str, target: Path, most: int) -> None:
     releases.fetch(url, target, most, timeout=1200)
 
 
+def updater(root: Path, kept: releases.Releases, log: Callable[..., None]) -> "AppUpdater":
+    """The updater for the app of this system."""
+    if windows.NT:
+        from . import winupdate                               # late: it builds on this module
+        return winupdate.WindowsUpdater(root, kept, log)
+    return AppUpdater(root, kept, log)
+
+
 class AppUpdater:
-    """Keeps the Mac app this gateway runs from up to date. Does nothing when the gateway was not started by the app."""
+    """Keeps the Mac app this gateway runs from up to date. Does nothing when the gateway was not started by the app.
+
+    What another system does in its own way has a method of its own: running, part, version, team, misplaced, unsigned,
+    may_change, unpack, check, helper."""
+
+    what = "Mac app"                      # in the words for the screen
+    package = ZIP                         # the file of a release that holds the app
+    folder = APP_NAME                     # what is in it
+
+    # ---- the ways of a Mac
+    def running(self) -> Optional[Path]:
+        return running_app()
+
+    def part(self, doc: Any) -> Optional[Dict[str, Any]]:
+        return mac_part(doc)
+
+    def version(self) -> Optional[str]:
+        found = info_of(self.app).get("CFBundleShortVersionString") if self.app else None
+        return found if releases.valid(found) else None
+
+    def team(self) -> Optional[str]:
+        if not self._team_known and self.app is not None:
+            self._team, self._team_known = team_of(self.app, self.run), True
+        return self._team
+
+    def misplaced(self) -> str:
+        path = str(self.app)
+        return "The app runs from the disk image. Move it to Applications first." if path.startswith("/Volumes/") or "/AppTranslocation/" in path else ""
+
+    def may_change(self) -> bool:
+        return bool(self.app) and os.access(str(self.app), os.W_OK) and os.access(str(self.app.parent), os.W_OK)       # type: ignore[union-attr]
+
+    def unsigned(self) -> str:
+        return "" if self.team() else "This copy is a test build (not signed by the publisher), so it does not replace itself."
+
+    def unpack(self, packed: Path, target: Path) -> None:
+        code, said = _quiet(["ditto", "-x", "-k", str(packed), str(target)], self.run, 600)
+        if code != 0:
+            raise Refused("it could not be unpacked (%s)" % said.strip()[-200:])
+
+    def check(self, new: Path, version: str, doc: Dict[str, Any], part: Dict[str, Any]) -> Optional[str]:
+        if part["bundle_id"] != info_of(self.app).get("CFBundleIdentifier"):      # type: ignore[arg-type]
+            return "it is another app"
+        return check_new(new, version, doc, str(self.team()), str(part["bundle_id"]), self.run)
+
+    def helper(self, new: Path, port: int, version: str) -> List[str]:
+        """The program that puts the new app in place, with what it has to know."""
+        return ["/bin/sh", "-c", HELPER, "asaw-app-update", str(_app_pid(self.app, self.run)), str(os.getpid()), str(self.app), str(new),      # type: ignore[arg-type]
+                str(self.dir / "previous"), str(port), version, str(self.dir / ("failed-" + version))]
+
+    def helper_env(self) -> Dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON") and k not in ("ASAW_GATEWAY_HANDED", "ASAW_GATEWAY_APP")}
+        env.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        return env
 
     def __init__(self, root: Path, kept: releases.Releases, log: Callable[..., None], app: Optional[Path] = None,
                  run: Callable[..., Any] = subprocess.run, spawn: Callable[..., Any] = subprocess.Popen,
@@ -185,7 +255,7 @@ class AppUpdater:
         self.dir = root / "app-update"
         self.kept = kept
         self.log = log
-        self.app = app if app is not None or from_app is False else running_app()
+        self.app = app if app is not None or from_app is False else self.running()
         self.run, self.spawn, self.get = run, spawn, get
         self._lock = threading.Lock()
         self._team: Optional[str] = None
@@ -199,29 +269,39 @@ class AppUpdater:
         if self.app is not None:
             self._tidy()
 
-    # ---- what is kept: one folder per downloaded version, "failed-<version>" marks, the old app for a moment
+    # ---- what is kept: one folder per downloaded version, "failed-<version>" marks, when the app was last to be replaced ("tried"),
+    #      the old app for a moment
     def _tidy(self) -> None:
         own = self.version()
         if not self.dir.is_dir():
             return
         previous = self.dir / "previous"
         try:
-            if time.time() - previous.stat().st_mtime > 86400:                 # left by a helper that was stopped half way
+            there = previous.stat()                                            # its content is as old as its installation; when it was moved here says the second
+            if time.time() - max(there.st_mtime, there.st_ctime) > 86400:      # left by a helper that was stopped half way
                 shutil.rmtree(str(previous), ignore_errors=True)
         except OSError:
             pass                                                               # (a helper that runs now removes it itself)
         for path in self.dir.iterdir():
             if path.name.startswith(".get-") or (path.is_dir() and releases.valid(path.name) and not releases.newer(path.name, own)):
                 shutil.rmtree(str(path), ignore_errors=True)
-            elif path.is_dir() and releases.valid(path.name) and (path / APP_NAME).is_dir():
+            elif path.is_dir() and releases.valid(path.name) and (path / self.folder).is_dir():
                 self.state, self.ready = "ready", path.name                       # downloaded and checked before; still newer
+        tried = read_json(self.dir / "tried", {})
+        if self.ready and isinstance(tried, dict) and tried.get("version") == self.ready and isinstance(tried.get("at"), (int, float)) and 0 <= time.time() - tried["at"] < RETRY_SWAP:
+            self._next_try, self.error = tried["at"] + RETRY_SWAP, "Version %s could not be put in place. It is tried again later." % self.ready
 
     def _failed(self, version: str) -> bool:
-        return (self.dir / ("failed-" + version)).exists()
+        """Is this version left out? For good when it was in place and did not start, for a day when its download was refused."""
+        mark = self.dir / ("failed-" + version)
+        try:
+            return time.time() - mark.stat().st_mtime < RETRY_REFUSED or mark.read_text(encoding="utf-8").strip() == DID_NOT_START
+        except OSError:
+            return False
 
     def _mark_failed(self, version: str, why: str) -> None:
         try:
-            self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+            inner_folder(self.dir)
             (self.dir / ("failed-" + version)).write_text(why + "\n", encoding="utf-8")
         except OSError:
             pass
@@ -231,51 +311,40 @@ class AppUpdater:
         return not (self.dir / "manual").exists()
 
     def set_auto(self, on: bool) -> None:
-        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        inner_folder(self.dir)
         if on:
             try:
                 (self.dir / "manual").unlink()
             except OSError:
                 pass
         else:
-            (self.dir / "manual").write_text("The Mac app is updated only when asked.\n", encoding="utf-8")
+            (self.dir / "manual").write_text("The %s is updated only when asked.\n" % self.what, encoding="utf-8")
 
     # ---- facts
-    def version(self) -> Optional[str]:
-        found = info_of(self.app).get("CFBundleShortVersionString") if self.app else None
-        return found if releases.valid(found) else None
-
-    def team(self) -> Optional[str]:
-        if not self._team_known and self.app is not None:
-            self._team, self._team_known = team_of(self.app, self.run), True
-        return self._team
-
     def why_not(self) -> str:
         """Why this app cannot replace itself, in words for the screen; "" when it can."""
         if self.app is None:
-            return "The dashboard does not run from the Mac app."
-        path = str(self.app)
-        if path.startswith("/Volumes/") or "/AppTranslocation/" in path:
-            return "The app runs from the disk image. Move it to Applications first."
-        if not (os.access(path, os.W_OK) and os.access(str(self.app.parent), os.W_OK)):
+            return "The dashboard does not run from the %s." % self.what
+        misplaced = self.misplaced()
+        if misplaced:
+            return misplaced
+        if not self.may_change():
             return "This user may not change %s, so the app cannot replace itself. Download new versions from GitHub." % self.app.parent
         if not self.version():
             return "The app does not say which version it is."
-        if not self.team():
-            return "This copy is a test build (not signed by the publisher), so it does not replace itself."
-        return ""
+        return self.unsigned()
 
     def wanted(self) -> Optional[Tuple[str, Dict[str, Any], Dict[str, Any]]]:
-        """The newest published version with a Mac app that is newer than this one and was not refused before."""
+        """The newest published version with this system's app that is newer than this one and was not refused before."""
         own = self.version()
         for item in self.kept.known():
             version = item["version"]
             if not releases.newer(version, own):
                 return None
             doc = self.kept.manifest(version)
-            mac = mac_part(doc)
-            if doc and mac and not self._failed(version):
-                return version, doc, mac
+            part = self.part(doc)
+            if doc and part and not self._failed(version):
+                return version, doc, part
         return None
 
     def status(self) -> Dict[str, Any]:
@@ -283,7 +352,7 @@ class AppUpdater:
             return {"app": False}
         why = self.why_not()
         target = None if why else self.wanted()
-        return {"app": True, "version": self.version(), "can": not why, "why_not": why, "auto": self.auto, "state": self.state,
+        return {"app": True, "what": self.what, "version": self.version(), "can": not why, "why_not": why, "auto": self.auto, "state": self.state,
                 "available": target[0] if target else None, "ready": self.ready if self.state in ("ready", "installing") else None,
                 "error": self.error}
 
@@ -295,7 +364,7 @@ class AppUpdater:
         now = time.time()
         if self.state == "installing":
             if now - self._installing_since > GIVE_UP_AFTER:              # still here: the app did not quit
-                self.state, self.error, self._next_try = "ready", "The app did not quit for the update. It is tried again later.", now + 6 * 3600
+                self.state, self.error, self._next_try = "ready", "The app did not quit for the update. It is tried again later.", now + RETRY_SWAP
                 self.log("app_update_waits", version=self.ready)
             return
         target = self.wanted()
@@ -321,11 +390,11 @@ class AppUpdater:
             self.prepare(version)
         except Refused as exc:
             self._mark_failed(version, str(exc))
-            self.state, self.error = "failed", "Version %s of the Mac app was not used: %s." % (version, exc)
+            self.state, self.error = "failed", "Version %s of the %s was not used: %s." % (version, self.what, exc)
             self.log("app_update_refused", version=version, why=str(exc))
             return
         except (releases.ReleaseError, OSError) as exc:
-            self.state, self.error, self._next_try = "failed", "Version %s of the Mac app could not be downloaded: %s" % (version, exc), time.time() + RETRY_EVERY
+            self.state, self.error, self._next_try = "failed", "Version %s of the %s could not be downloaded: %s" % (version, self.what, exc), time.time() + RETRY_EVERY
             self.log("app_update_failed", version=version, error=str(exc))
             return
         self.state, self.ready = "ready", version
@@ -335,40 +404,35 @@ class AppUpdater:
             self.install(port)
 
     def prepare(self, version: str) -> Path:
-        """Download a version's Mac app, check it and keep it ready. Raises Refused, ReleaseError or OSError."""
+        """Download a version's app, check it and keep it ready. Raises Refused, ReleaseError or OSError."""
         doc = self.kept.manifest(version)
-        mac = mac_part(doc)
-        team, own = self.team(), info_of(self.app) if self.app else {}
-        if not doc or not mac or not team or not self.app:
-            raise releases.ReleaseError("Version %s has no Mac app this one can take." % version)
-        if mac["bundle_id"] != own.get("CFBundleIdentifier"):
-            raise Refused("it is another app")
-        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        part = self.part(doc)
+        if not doc or not part or not self.app or self.unsigned():
+            raise releases.ReleaseError("Version %s has no %s this one can take." % (version, self.what))
+        inner_folder(self.dir)
         place = self.dir / version
-        with tempfile.TemporaryDirectory(prefix=".get-", dir=str(self.dir)) as name:
-            zipped, unpacked = Path(name) / ZIP, Path(name) / "unpacked"
-            self.get(releases.FILE_URL % (version, ZIP), zipped, MAX_ZIP)
+        with scratch(self.dir) as folder:
+            packed, unpacked = folder / self.package, folder / "unpacked"
+            self.get(releases.FILE_URL % (version, self.package), packed, MAX_ZIP)
             digest = hashlib.sha256()
-            with open(str(zipped), "rb") as handle:
+            with open(str(packed), "rb") as handle:
                 for block in iter(lambda: handle.read(1 << 20), b""):
                     digest.update(block)
-            if digest.hexdigest() != mac["sha256"] or zipped.stat().st_size != mac["size"]:
+            if digest.hexdigest() != part["sha256"] or packed.stat().st_size != part["size"]:
                 raise Refused("the download is not the file that was signed")
             unpacked.mkdir()
-            code, said = _quiet(["ditto", "-x", "-k", str(zipped), str(unpacked)], self.run, 600)
-            if code != 0:
-                raise Refused("it could not be unpacked (%s)" % said.strip()[-200:])
-            new = unpacked / APP_NAME
-            if sorted(p.name for p in unpacked.iterdir()) != [APP_NAME] or not new.is_dir():
+            self.unpack(packed, unpacked)
+            new = unpacked / self.folder
+            if sorted(p.name for p in unpacked.iterdir()) != [self.folder] or not new.is_dir():
                 raise Refused("the zip holds something else than the app")
-            why = check_new(new, version, doc, team, str(mac["bundle_id"]), self.run)
+            why = self.check(new, version, doc, part)
             if why:
                 raise Refused(why)
             if place.exists():
                 shutil.rmtree(str(place))
-            place.mkdir(mode=0o700)
-            os.replace(str(new), str(place / APP_NAME))
-        return place / APP_NAME
+            inner_folder(place)
+            move(new, place / self.folder)
+        return place / self.folder
 
     def install(self, port: int) -> None:
         """Hand over to the helper: the app quits, the new one takes its place and opens. Returns at once."""
@@ -376,20 +440,17 @@ class AppUpdater:
             if self.state != "ready" or not self.ready or self.app is None:
                 return
             version = self.ready
-            new = self.dir / version / APP_NAME
+            new = self.dir / version / self.folder
             if not new.is_dir():
                 self.state, self.ready = "idle", None
                 return
             self.state, self._installing_since, self.error = "installing", time.time(), ""
-        env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON") and k not in ("ASAW_GATEWAY_HANDED", "ASAW_GATEWAY_APP")}
-        env.setdefault("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-        args = [str(_app_pid(self.app, self.run)), str(os.getpid()), str(self.app), str(new), str(self.dir / "previous"), str(port), version,
-                str(self.dir / ("failed-" + version))]
         self.log("app_update_installing", version=version, app=str(self.app))
         try:
+            write_private(self.dir / "tried", json.dumps({"version": version, "at": time.time()}) + "\n")
             with open(str(self.dir.parent / "gateway.out"), "a", encoding="utf-8") as out:
-                self.spawn(["/bin/sh", "-c", HELPER, "asaw-app-update"] + args, env=env, cwd="/", stdin=subprocess.DEVNULL,
-                           stdout=out, stderr=out, start_new_session=True)
+                self.spawn(self.helper(new, port, version), env=self.helper_env(), cwd=str(self.dir) if windows.NT else "/", stdin=subprocess.DEVNULL,
+                           stdout=out, stderr=out, **windows.APART)
         except OSError as exc:
             self.state, self.error = "ready", "The update could not be started (%s)." % type(exc).__name__
             self.log("app_update_failed", version=version, error=self.error)
@@ -405,7 +466,7 @@ class AppUpdater:
             raise ValueError("The gateway does not know its own port. Quit the app and open it again.")
         target = self.wanted()
         if not target:
-            raise ValueError("This is the newest version of the Mac app that was published.")
+            raise ValueError("This is the newest version of the %s that was published." % self.what)
         self._next_try = 0.0
         if self.state == "ready" and self.ready == target[0]:
             self.install(port)

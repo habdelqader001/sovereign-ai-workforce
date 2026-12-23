@@ -405,14 +405,14 @@ class ReleaseRoutesTests(unittest.TestCase):
                 self.assertEqual(self.call("POST", path, {"version": version}, cookie=self.cookie)[0], 400, (path, version))
 
 
-    def test_the_mac_app_update_is_only_for_the_signed_in_page(self):
+    def test_the_apps_own_update_is_only_for_the_signed_in_page(self):
         for path in ("/gateway/app-update/now", "/gateway/app-update/auto"):
             self.assertEqual(self.call("POST", path, {})[0], 401, path)
             self.assertEqual(self.call("POST", path, {}, cookie=self.cookie, page=False)[0], 403, path)
         self.assertEqual(self.call("POST", "/gateway/control/app-update", {})[0], 403, "the app's side door needs its key")
         status, answer, _ = self.call("POST", "/gateway/app-update/now", {}, cookie=self.cookie)
         self.assertEqual(status, 400, "a gateway started from a folder has no app to update")
-        self.assertIn("does not run from the Mac app", answer["error"] if isinstance(answer.get("error"), str) else json.dumps(answer))
+        self.assertIn("does not run from the %s app" % ("Windows" if os.name == "nt" else "Mac"), answer["error"] if isinstance(answer.get("error"), str) else json.dumps(answer))
         self.assertEqual(self.call("GET", "/gateway/state", cookie=self.cookie)[1]["app_update"], {"app": False})
 
 @unittest.skipUnless(HAVE_TOOLS and install.source_root(), "git, ssh-keygen and the project's folder are needed")

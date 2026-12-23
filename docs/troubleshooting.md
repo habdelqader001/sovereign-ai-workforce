@@ -12,6 +12,10 @@
 | Empty answer with `finish_reason: length` | Reasoning used the whole output budget. The system retries once with a doubled budget; raise `budgets.thinking_min_output_tokens` if it recurs. |
 | `image digest … does not match the pinned …` | The tag moved upstream. Re-document the model and review before staging again. |
 | Dashboard shows 401 | Paste the API token again; it lives only in the browser session. |
+| Windows: "Windows protected your PC" when the installer is opened | Choose **More info**, then **Run anyway**. You can [check the file](installation.md#checking-a-download) first. |
+| Windows: the app's icon is not next to the clock | It is behind the arrow **^**. Drag it out to keep it in sight. |
+| Windows: the browser says that localhost does not answer | Open the app from the Start menu. If it cannot start, it says why and offers its log. |
+| Windows: no Spark is found, but adding it by its address works | The network blocks the search (mDNS). **Search again** tries every address. |
 | The connect screen says the app is "not installed" on a Spark | Signing in worked, but there is no app in the folder that was looked in: by default `~/adaptive-sovereign-ai-workforce` in the home of the account you signed in with. Enter the folder it is in and choose Try again, or enter your password there and choose **Set up this Spark** (see [Installation](installation.md)). |
 | "Restart this Spark" says sudo did not accept the password, or the account is not an administrator | Nothing was restarted. Enter the password of the account the dashboard signs in with on that Spark; an account outside the Spark's `sudo` group cannot restart it from here (use an administrator account, or the power button). |
 | After a restart the dashboard says the Spark "has not come back" | It waited 15 minutes. Check that the Spark is on and has joined this computer's network (after a restart it rejoins its saved Wi-Fi), then pick it again: connecting starts the AI Workforce. |

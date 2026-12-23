@@ -147,6 +147,7 @@ class DescriptionTests(unittest.TestCase):
                 self.assertIsNone(appupdate.running_app(str(python)), "a gateway started from a folder is not the app")
 
 
+@unittest.skipIf(os.name == "nt", "the Mac app; test_gateway_windows.py has the Windows app")
 class DecisionTests(Case):
     def test_not_from_the_app_nothing_happens(self) -> None:
         up = appupdate.AppUpdater(self.home, self.kept, lambda *a, **k: None, from_app=False)
@@ -264,6 +265,45 @@ class DecisionTests(Case):
         up.tick(False, True, 8780)
         self.wait_state(up, "ready")
 
+    def test_the_old_app_is_kept_while_the_helper_may_still_need_it(self) -> None:
+        previous = self.home / "app-update" / "previous"
+        kept = make_app(previous.parent, "0.3.0", "aside.app")
+        installed = time.time() - 90 * 86400
+        os.utime(str(kept), (installed, installed))
+        os.rename(str(kept), str(previous))                # what the helper does: the folder is as old as it was, but it was moved just now
+        self.updater()
+        self.assertTrue(previous.is_dir(), "the new version starts while the helper still waits to see that it works")
+        with mock.patch("time.time", return_value=time.time() + 2 * 86400):
+            self.updater()
+        self.assertFalse(previous.exists(), "left by a helper that was stopped half way")
+
+    def test_an_app_that_could_not_be_replaced_is_left_alone_for_hours(self) -> None:
+        up = self.updater()
+        up.prepare("0.5.0")
+        self.updater().tick(False, True, 8780)             # the helper found the app in use, changed nothing and opened it again
+        self.assertEqual(len(self.spawned), 1)
+        again = self.updater()
+        self.assertEqual((again.state, again.ready), ("ready", "0.5.0"))
+        self.assertIn("tried again later", again.status()["error"])
+        for _ in range(3):
+            again.tick(False, True, 8780)
+        self.assertEqual(len(self.spawned), 1, "it does not quit and open again and again")
+        with mock.patch("time.time", return_value=time.time() + appupdate.RETRY_SWAP + 5):
+            self.updater().tick(False, True, 8780)
+            self.assertEqual(len(self.spawned), 2, "hours later it is")
+        self.assertEqual(self.updater().now(False, 8780), "installing", "and at once when the person asks for it")
+        self.assertEqual(len(self.spawned), 3)
+
+    def test_a_refused_download_gets_another_chance_and_a_version_that_did_not_start_does_not(self) -> None:
+        up, mark = self.updater(), self.home / "app-update" / "failed-0.5.0"
+        up._mark_failed("0.5.0", "the download is not the file that was signed")
+        self.assertIsNone(up.wanted())
+        with mock.patch("time.time", return_value=time.time() + appupdate.RETRY_REFUSED + 5):
+            self.assertEqual(up.wanted()[0], "0.5.0")
+            mark.write_text(appupdate.DID_NOT_START + "\n")
+            self.assertIsNone(up.wanted())
+        self.assertIn('echo "%s" > "$failed"' % appupdate.DID_NOT_START, appupdate.HELPER)
+
     def test_an_app_that_did_not_quit_is_tried_again_later(self) -> None:
         up = self.updater()
         up.prepare("0.5.0")
@@ -294,7 +334,7 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()
 """
 
 
-@unittest.skipUnless(sys.platform == "darwin" or shutil.which("curl"), "needs sh, ps and curl")
+@unittest.skipUnless(sys.platform == "darwin" or os.name == "posix" and shutil.which("curl"), "needs sh, ps and curl")
 class HelperTests(unittest.TestCase):
     """The helper script itself, with sleeping processes for the app and its gateway."""
 

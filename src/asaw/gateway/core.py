@@ -35,8 +35,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import __version__, appupdate, install, netscan, releases, sshlink, tailnet, update
-from .store import Registry, SecretStore, Sessions, read_json, write_private
+from . import __version__, appupdate, install, netscan, releases, sshlink, tailnet, update, windows
+from .store import PLACES, Registry, SecretStore, Sessions, move, read_json, write_private
 
 APPROVER_ROUTES = (
     re.compile(r"^/api/models/(?:stage|approve|activate|reject|evaluate|evaluate/search)$"),
@@ -138,7 +138,7 @@ class Gateway:
         self.releases = releases.Releases(root)
         self.switcher: Optional[Callable[[str], None]] = None     # starts the gateway again from another version (server.serve sets it)
         self.port: Optional[int] = None                              # where it listens (server.serve sets it)
-        self.app_update = appupdate.AppUpdater(root, self.releases, self.log)   # the Mac app, when the gateway runs from it
+        self.app_update = appupdate.updater(root, self.releases, self.log)   # the Mac or Windows app, when the gateway runs from it
 
     # ------------------------------------------------------------------ small helpers
     def _blank(self, auto: bool = True) -> Dict[str, Any]:
@@ -151,7 +151,7 @@ class Gateway:
         path = self.root / "gateway.log"
         try:
             if path.exists() and path.stat().st_size > 1_000_000:
-                os.replace(str(path), str(path) + ".1")
+                move(path, Path(str(path) + ".1"))
             fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             with os.fdopen(fd, "a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
@@ -220,7 +220,7 @@ class Gateway:
     # ------------------------------------------------------------------ what the dashboard may see
     def public_state(self, authed: bool) -> Dict[str, Any]:
         base: Dict[str, Any] = {"gateway": {"version": __version__, "computer": platform.node().split(".")[0],
-                                             "keys_kept_in": self.secrets.kind, "features": list(FEATURES),
+                                             "keys_kept_in": self.secrets.kind, "features": list(FEATURES), "system": "windows" if windows.NT else platform.system().lower(),
                                              "app": releases.version_of(install.source_root()),
                                              "opened_by": "app" if os.environ.get("ASAW_GATEWAY_APP") else "folder"}, "session": bool(authed)}
         if not authed:
@@ -267,7 +267,7 @@ class Gateway:
         """Adopt the Sparks this computer already signs in to (NVIDIA Sync writes them into the SSH configuration)."""
         for entry in netscan.ssh_config_hosts():
             alias = entry["alias"]
-            from_sync = "/NVIDIA/Sync/" in entry["file"]
+            from_sync = bool(re.search(r"[\\/]NVIDIA(?: Corporation)?[\\/]Sync[\\/]", entry["file"]))      # on Windows its folder has the longer name
             eff = netscan.ssh_effective(alias)
             hostname = eff.get("hostname") or alias
             if not (from_sync or netscan.looks_like_spark(alias, hostname)):
@@ -401,6 +401,7 @@ class Gateway:
             names = {h for sp in known.values() if sp["id"] not in done for h in (sp.get("hostnames") or [])}
             names |= {entry["host"] for entry in announced}
             resolved = self._resolve_all(names)
+            resolved.update({entry["host"]: entry["address"] for entry in announced if entry.get("address")})   # it answered from there itself
             self._match(known, resolved.values(), seen, "name", done)
 
             # 3. Try the SSH port of every address on this network. Always when the operator asks. By
@@ -791,7 +792,7 @@ class Gateway:
             return 0
         for _ in range(3):
             try:
-                link = http.client.HTTPConnection("127.0.0.1", tunnel.local_port, timeout=30)
+                link = tunnel.connect(30)
                 link.request("GET", "/api/approvals?status=pending", headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
                 answer = link.getresponse()
                 answer.read()
@@ -977,7 +978,7 @@ class Gateway:
 
     # ------------------------------------------------------------------ the folder of the app on a Spark, and installing into it
     def _keys_place(self) -> str:
-        return {"keychain": "this computer's keychain", "file": "a private file on this computer"}.get(self.secrets.kind, "this computer")
+        return PLACES.get(self.secrets.kind, "this computer")
 
     def _folder_hint(self, sp: dict, facts: dict) -> Dict[str, Any]:
         """What the connect screen needs to offer another folder or an installation. No secrets."""
@@ -1355,7 +1356,7 @@ class Gateway:
         if not tunnel:
             return None
         try:
-            link = http.client.HTTPConnection("127.0.0.1", tunnel.local_port, timeout=20)
+            link = tunnel.connect(20)
             link.request("GET", path, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
             answer = link.getresponse()
             body = answer.read()
@@ -1657,7 +1658,7 @@ class Gateway:
                    dashboard={"version": mine, "working_copy": working, "behind": bool(not working and own and releases.newer(latest, mine))})
         if full:
             out["items"] = known
-            out["mac_app"] = self.app_update.status()
+            out["own_app"] = self.app_update.status()
         return out
 
     def _release_of(self, build: Optional[str], known: Optional[List[Dict[str, Any]]] = None) -> Optional[str]:
@@ -1902,7 +1903,7 @@ class Gateway:
             return self.conn["state"] in ("installing", "updating", "restarting")
 
     def app_tick(self) -> None:
-        """The Mac app looks for a newer version of itself, also with no dashboard page open, and puts it in place
+        """The app looks for a newer version of itself, also with no dashboard page open, and puts it in place
         when nothing is under way and nobody uses the dashboard."""
         if self.app_update.app is None or self._closing:
             return
@@ -1958,7 +1959,7 @@ class Gateway:
             if approver:
                 headers["X-Approver-Token"] = tokens.get("approver", "")
             try:
-                link = http.client.HTTPConnection("127.0.0.1", tunnel.local_port, timeout=UPSTREAM_TIMEOUT)
+                link = tunnel.connect(UPSTREAM_TIMEOUT)
                 link.request(method, target, body=body, headers=headers)
                 answer = link.getresponse()
                 data = answer.read()

@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import json
 import os
-import pwd
 import sys
 import unittest
 from pathlib import Path
+
+try:
+    import pwd
+except ImportError:                                               # Windows: the stand-in Spark needs a POSIX system
+    pwd = None                                                    # type: ignore[assignment]
 
 ROOT = Path(__file__).resolve().parents[2]
 for path in (str(ROOT / "src"), str(ROOT)):
@@ -26,7 +30,7 @@ from tests.unit import test_gateway as base                       # noqa: E402  
 TEAM_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITeamKeyForTestsOnlyxxxxxxxxxxxxxxxxxxx sim-team"
 GOOD_KEY = "tskey-auth-kGood1CNTRL-secretPartThatMustNotLeak"
 PASSWORD = "spark pass; $(no) 'quotes'"
-ME = pwd.getpwuid(os.getuid()).pw_name          # the stand-in Spark runs as whoever runs the tests
+ME = pwd.getpwuid(os.getuid()).pw_name if pwd else ""          # the stand-in Spark runs as whoever runs the tests
 
 FAKE_TAILSCALE = r"""#!/bin/bash
 s="$ASAW_TEST_SPARK"
@@ -145,6 +149,7 @@ def point_at_stand_in(case: unittest.TestCase, spark: "base.StandInSpark") -> No
     tailnet.SCRIPT = before.replace('"/etc/os-release"', repr(str(spark.root / "os-release"))).replace('shutil.which("tailscale")', here)
 
 
+@unittest.skipUnless(pwd, "the stand-in Spark needs a POSIX system")
 class ScriptTests(unittest.TestCase):
     """The script that runs on the Spark, on its own."""
 
@@ -310,6 +315,7 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual((answer["facts"]["state"], answer["facts"]["ssh_access"]), ("Running", False))
 
 
+@unittest.skipUnless(pwd, "the stand-in Spark needs a POSIX system")
 class GatewayTests(unittest.TestCase):
     """The gateway's side: checks before anything is sent, and words for what went wrong."""
 

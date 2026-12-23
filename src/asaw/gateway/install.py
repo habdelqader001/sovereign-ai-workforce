@@ -30,7 +30,7 @@ import time
 from pathlib import Path
 from typing import IO, Any, Dict, List, Optional, Tuple
 
-from . import __version__, sshlink
+from . import __version__, sshlink, windows
 
 ITEMS = (".env.example", ".gitignore", "README.md", "pyproject.toml", "requirements.lock", "config", "data/synthetic", "scripts", "src/asaw", "tests")
 SKIP_DIRS = frozenset({"__pycache__", ".pytest_cache", ".git", ".venv", "node_modules", ".mypy_cache", ".ruff_cache"})
@@ -70,6 +70,20 @@ def source_root() -> Optional[Path]:
     return root if all((root / name).is_file() for name in wanted) else None
 
 
+_programs: Dict[Tuple[str, int, int], bool] = {}    # (path, mtime_ns, size) -> does it name its interpreter? An unchanged file is not read twice
+
+
+def _mode(path: Path, info: os.stat_result) -> int:
+    """May it be run on the Spark? Windows keeps no such mark; there, a file that names its interpreter ("#!...") may."""
+    if not windows.NT:
+        return 0o755 if info.st_mode & 0o111 else 0o644
+    key = (str(path), info.st_mtime_ns, info.st_size)
+    if key not in _programs:
+        with open(path, "rb") as handle:
+            _programs[key] = handle.read(2) == b"#!"
+    return 0o755 if _programs[key] else 0o644
+
+
 def manifest(root: Path) -> List[Tuple[str, Path, int, int]]:
     """Every file that is copied: (name in the archive, where it is here, bytes, mode). Regular files only."""
     out: List[Tuple[str, Path, int, int]] = []
@@ -84,7 +98,7 @@ def manifest(root: Path) -> List[Tuple[str, Path, int, int]]:
                 take(child, name + "/" + child.name)
         elif path.is_file() and path.name not in SKIP_FILES and not path.name.endswith(SKIP_SUFFIXES):
             info = path.stat()
-            out.append((name, path, info.st_size, 0o755 if info.st_mode & 0o111 else 0o644))
+            out.append((name, path, info.st_size, _mode(path, info)))
 
     for item in ITEMS:
         if (root / item).exists():
@@ -182,9 +196,14 @@ def manual_commands(root: Optional[Path], user: str, address: str, remote_dir: s
     home_relative = remote_dir[2:] if remote_dir.startswith("~/") else None
     dest = where + ":" + ((home_relative + "/") if home_relative is not None else (remote_dir.rstrip("/") + "/"))
     on_spark = ("~/" + shlex.quote(home_relative)) if home_relative is not None else shlex.quote(remote_dir)
-    out = {"setup": "ssh %s 'cd %s && scripts/bootstrap.sh'" % (where, on_spark),
-           "log": "ssh %s 'tail -n 60 %s/var/install-latest.log'" % (where, on_spark)}
-    if root is not None:
+    mark = '"' if windows.NT else "'"                             # the Windows command prompt knows double quotes only
+    out = {"setup": "ssh %s %scd %s && scripts/bootstrap.sh%s" % (where, mark, on_spark, mark),
+           "log": "ssh %s %stail -n 60 %s/var/install-latest.log%s" % (where, mark, on_spark, mark)}
+    if root is not None and windows.NT:                           # no rsync there: the files go as one archive, and get back what Windows does not keep
+        items = " ".join(item for item in ITEMS if (root / item).exists())
+        out["copy"] = "\n".join(('tar -czf asaw.tgz --exclude __pycache__ -C "%s" %s' % (root, items), "scp asaw.tgz %s:asaw.tgz" % where,
+                                 'ssh %s "mkdir -p %s && tar -xzf asaw.tgz -C %s && rm asaw.tgz && chmod +x %s/scripts/*.sh"' % (where, on_spark, on_spark, on_spark)))
+    elif root is not None:
         out["copy"] = ("cd %s && rsync -a --relative --exclude __pycache__ --exclude .DS_Store %s %s"
                        % (shlex.quote(str(root)), " ".join(item for item in ITEMS if (root / item).exists()), dest))
     return out

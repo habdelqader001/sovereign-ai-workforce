@@ -29,27 +29,23 @@ Application" certificate (Apple Developer Program) and checked by Apple. Save th
 from __future__ import annotations
 
 import argparse
-import hashlib
-import os
 import plistlib
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 from typing import List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "packaging"))
 
-from asaw.gateway import install, releases                    # noqa: E402
+import shared                                                  # noqa: E402
+from shared import NAME, Stop, releases, run                   # noqa: E402
 
-NAME = "Sovereign AI Workforce"
 DMG = "Sovereign-AI-Workforce.dmg"
 ZIP = "Sovereign-AI-Workforce.zip"                             # what an installed app downloads to update itself
 BUNDLE_ID = "ai.sovereign.workforce.dashboard"                 # macOS remembers permissions under this name: never change it
 OLDEST_MACOS = "13.0"
-CACHE = Path(os.environ.get("ASAW_BUILD_CACHE") or Path.home() / ".cache" / "asaw-build" / "python")
 
 PYTHON, PYTHON_BUILD = "3.14.11", "20261215"
 PYTHON_URL = "https://github.com/astral-sh/python-build-standalone/releases/download/{build}/{name}"
@@ -79,17 +75,6 @@ with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as out:
 """
 
 
-class Stop(Exception):
-    pass
-
-
-def run(cmd: List[str], **more) -> str:
-    done = subprocess.run([str(part) for part in cmd], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **more)
-    if done.returncode != 0:
-        raise Stop("%s failed:\n%s" % (" ".join(str(part) for part in cmd[:3]), (done.stderr or done.stdout).strip()[-2000:]))
-    return done.stdout.strip()
-
-
 def is_program(path: Path) -> bool:
     with path.open("rb") as handle:
         return handle.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
@@ -98,15 +83,7 @@ def is_program(path: Path) -> bool:
 def fetch_python(arch: str, into: Path) -> Path:
     """One architecture's Python, downloaded once and checked every time."""
     name = PYTHON_NAME.format(version=PYTHON, build=PYTHON_BUILD, arch=arch)
-    kept = CACHE / name
-    if not kept.is_file():
-        CACHE.mkdir(parents=True, exist_ok=True)
-        part = kept.with_name(name + ".part")
-        print("Downloading %s" % name)
-        run(["curl", "-fsSL", "--proto", "=https", "-o", part, PYTHON_URL.format(build=PYTHON_BUILD, name=name.replace("+", "%2B"))])
-        part.replace(kept)
-    if hashlib.sha256(kept.read_bytes()).hexdigest() != PYTHON_SHA[arch]:
-        raise Stop("%s is not the file this script expects. Delete it and try again." % kept)
+    kept = shared.fetch(name, PYTHON_URL.format(build=PYTHON_BUILD, name=name.replace("+", "%2B")), PYTHON_SHA[arch], shared.CACHE / "python")
     place = into / arch
     place.mkdir()
     run(["tar", "-xzf", kept, "-C", place])
@@ -147,15 +124,6 @@ def pack_library(target: Path, short: str) -> None:
         if path.name not in ("lib-dynload", "LICENSE.txt"):
             shutil.rmtree(str(path)) if path.is_dir() else path.unlink()
     run([target / "bin" / "python3", "-I", "-c", "import encodings, http.server, json, ssl, tarfile, urllib.request"], cwd="/")
-
-
-def copy_app(target: Path) -> None:
-    """The project's files, exactly those a release of this version lists."""
-    for name, path, _size, mode in install.manifest(ROOT):
-        place = target / name
-        place.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(str(path), str(place))
-        place.chmod(mode)
 
 
 def make_program(sources: List[Path], output: Path, work: Path) -> None:
@@ -236,11 +204,7 @@ def notarize(dmg: Path, profile: str, keychain: Optional[str] = None) -> None:
 
 def build(out: Path, identity: str = "-", profile: Optional[str] = None, entitlements: Optional[Path] = None, dirty: bool = False,
           image: bool = True, keychain: Optional[str] = None) -> Path:
-    if run(["git", "status", "--porcelain"], cwd=str(ROOT)) and not dirty:
-        raise Stop("There are changes that are not committed. Commit them, or add --dirty for a test.")
-    version = releases.version_of(ROOT)
-    if not version:
-        raise Stop("src/asaw/version.py does not name a version like 1.2.3.")
+    version = shared.version(dirty)
     out = out.resolve()                                        # some steps run in another folder
     out.mkdir(parents=True, exist_ok=True)
     app, dmg = out / (NAME + ".app"), out / DMG
@@ -251,7 +215,7 @@ def build(out: Path, identity: str = "-", profile: Optional[str] = None, entitle
         (inside / "MacOS").mkdir(parents=True)
         (inside / "Resources").mkdir()
         (inside / "Info.plist").write_bytes(plistlib.dumps(info(version)))
-        copy_app(inside / "Resources" / "app")
+        shared.copy_app(inside / "Resources" / "app")
         make_python(inside / "Resources" / "python", work)
         make_program([ROOT / "packaging" / "mac" / "main.swift"], inside / "MacOS" / NAME, work)
         make_icon(inside / "Resources" / "AppIcon.icns", work)

@@ -6,10 +6,14 @@ Rules that hold for every call:
   * what runs on the Spark is a fixed script sent on standard input, with arguments quoted;
   * a password is used for one command only, handed to ssh through a private pipe (never on a
     command line, never in the environment) and never kept.
+
+ssh is the one that comes with macOS, or on Windows the one that comes with the app (Microsoft's own
+build of OpenSSH).
 """
 from __future__ import annotations
 
 import errno
+import http.client
 import os
 import re
 import shlex
@@ -20,7 +24,9 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import IO, Callable, List, Optional, Sequence, Tuple
+from typing import IO, Callable, Dict, List, Optional, Sequence, Tuple
+
+from . import proc, windows
 
 DEFAULT_REMOTE_DIR = "~/adaptive-sovereign-ai-workforce"      # the folder on a Spark keeps its first name: installed Sparks have their data there
 _DIR_PART = re.compile(r"[A-Za-z0-9._][A-Za-z0-9._-]*")
@@ -69,7 +75,7 @@ class Target:
 def _quoted(path: str) -> str:
     if '"' in path or "\n" in path:
         raise ValueError("unsupported character in a file path")
-    return '"' + path + '"'
+    return '"' + (path.replace("\\", "/") if windows.NT else path) + '"'      # inside quotes ssh reads a backslash as a sign, not as part of a path
 
 
 def base_args(t: Target, batch: bool = True, connect_timeout: int = 6) -> List[str]:
@@ -111,10 +117,13 @@ def run_remote(t: Target, script: str, argv: Sequence[str] = (), interpreter: st
                timeout: float = 30) -> Tuple[int, str, str]:
     """Run a script on the Spark with key authentication. Returns (exit code, stdout, stderr)."""
     remote = interpreter + "".join(" " + shlex.quote(a) for a in argv)
-    cmd = base_args(t) + [t.address, remote]
+    return _finish(base_args(t) + [t.address, remote], script, timeout)
+
+
+def _finish(cmd: List[str], text: str, timeout: float, **more: object) -> Tuple[int, str, str]:
+    """Run ssh to its end. What keeps it from running or ending counts as a connection that failed (255)."""
     try:
-        done = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-        return done.returncode, done.stdout, done.stderr
+        return proc.run(cmd, text, timeout, **more)
     except subprocess.TimeoutExpired:
         return 255, "", "timed out"
     except OSError as exc:
@@ -135,10 +144,9 @@ def generate_key(path: str, comment: str) -> str:
         for stale in (path, path + ".pub"):
             if os.path.exists(stale):
                 os.remove(stale)
-        done = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20)
-        if done.returncode != 0:
-            raise OSError("ssh-keygen failed: " + done.stderr.strip()[:200])
+        code, _out, err = proc.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", comment, "-f", path], timeout=20)
+        if code != 0:
+            raise OSError("ssh-keygen failed: " + err.strip()[:200])
     os.chmod(path, 0o600)
     with open(path + ".pub", encoding="utf-8") as handle:
         return handle.read().strip()
@@ -156,6 +164,37 @@ echo key-installed
 """
 
 
+# What ssh gets of this computer's environment when a password is involved: what it needs to run, and nothing else.
+_SSH_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR") + (
+    ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "USERNAME", "USERDOMAIN", "HOMEDRIVE", "HOMEPATH",
+     "LOCALAPPDATA", "APPDATA", "PROGRAMDATA", "ALLUSERSPROFILE") if windows.NT else ())
+
+
+def _password_args(t: Target, argv: Sequence[str], interpreter: str) -> List[str]:
+    return base_args(t, batch=False) + [
+        "-o", "PreferredAuthentications=password,keyboard-interactive",
+        "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
+        t.address, interpreter + "".join(" " + shlex.quote(a) for a in argv)]
+
+
+def _password_env(helper: str, answer: str) -> Dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k.upper() in _SSH_ENV}
+    env.update({"SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": env.get("DISPLAY", ":0"), "ASAW_GATEWAY_ANSWER": answer})
+    return env
+
+
+def _password_run_windows(t: Target, password: str, script: str, argv: Sequence[str], interpreter: str, timeout: float) -> Tuple[int, str, str, int]:
+    """password_run where there is no FIFO and no script that is a program: a named pipe, and the app itself as the helper."""
+    helper = windows.askpass()
+    if not helper:
+        return 255, "", "signing in with a password needs the Windows app", 0
+    answers = windows.Answers([password, "", ""])
+    try:
+        code, out, err = _finish(_password_args(t, argv, interpreter), script, timeout, env=_password_env(helper, answers.name))
+        return code, out, err, answers.asked
+    finally:
+        answers.close()
+
 
 def password_run(t: Target, password: str, script: str, argv: Sequence[str] = (), interpreter: str = "bash -s --",
                  timeout: float = 40) -> Tuple[int, str, str, int]:
@@ -169,6 +208,8 @@ def password_run(t: Target, password: str, script: str, argv: Sequence[str] = ()
     pipe once. A second question (a one-time code, say) gets an empty answer, so the sign-in fails
     quickly instead of hanging.
     """
+    if windows.NT:
+        return _password_run_windows(t, password, script, argv, interpreter, timeout)
     work = tempfile.mkdtemp(prefix="asaw-gw-")
     os.chmod(work, 0o700)
     fifo = os.path.join(work, "answer")
@@ -180,13 +221,8 @@ def password_run(t: Target, password: str, script: str, argv: Sequence[str] = ()
         with open(helper, "w", encoding="utf-8") as handle:
             handle.write('#!/bin/sh\nexec cat "$ASAW_GATEWAY_ANSWER"\n')
         os.chmod(helper, stat.S_IRWXU)
-        env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR")}
-        env.update({"SSH_ASKPASS": helper, "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": env.get("DISPLAY", ":0"),
-                    "ASAW_GATEWAY_ANSWER": fifo})
-        cmd = base_args(t, batch=False) + [
-            "-o", "PreferredAuthentications=password,keyboard-interactive",
-            "-o", "PubkeyAuthentication=no", "-o", "NumberOfPasswordPrompts=1",
-            t.address, interpreter + "".join(" " + shlex.quote(a) for a in argv)]
+        env = _password_env(helper, fifo)
+        cmd = _password_args(t, argv, interpreter)
 
         def answer() -> None:
             replies = [password + "\n", "\n", "\n"]
@@ -211,13 +247,8 @@ def password_run(t: Target, password: str, script: str, argv: Sequence[str] = ()
         writer = threading.Thread(target=answer, daemon=True)
         writer.start()
         try:
-            done = subprocess.run(cmd, input=script, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                  timeout=timeout, env=env, start_new_session=True)
-            return done.returncode, done.stdout, done.stderr, asked[0]
-        except subprocess.TimeoutExpired:
-            return 255, "", "timed out", asked[0]
-        except OSError as exc:
-            return 255, "", str(exc), asked[0]
+            code, out, err = _finish(cmd, script, timeout, env=env, start_new_session=True)
+            return code, out, err, asked[0]
         finally:
             stop.set()
             writer.join(2)
@@ -259,15 +290,15 @@ class Tunnel:
                 "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3",
                 "-L", "127.0.0.1:%d:127.0.0.1:%d" % (self.local_port, self.remote_port), self.target.address]
             try:
-                self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                             text=True)
+                self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, **windows.QUIET)
             except OSError as exc:
                 self.error = str(exc)
                 return False
+            windows.tie(self.proc)
             deadline = time.monotonic() + wait
             while time.monotonic() < deadline:
                 if self.proc.poll() is not None:
-                    self.error = (self.proc.stderr.read() if self.proc.stderr else "").strip()[:300]
+                    self.error = proc.readable(self.proc.stderr.read() if self.proc.stderr else b"").strip()[:300]
                     break
                 try:
                     with socket.create_connection(("127.0.0.1", self.local_port), 0.5):
@@ -282,21 +313,33 @@ class Tunnel:
                 return False
         return False
 
+    def connect(self, timeout: float) -> http.client.HTTPConnection:
+        """A connection to the app on the Spark, for requests that carry its keys. It is made now, and only given out when this
+        very tunnel is at its other end, and no other program on this computer that listens on the same port: in the tunnel's
+        place after it has ended or, on Windows, next to it."""
+        link = http.client.HTTPConnection("127.0.0.1", self.local_port, timeout=timeout)
+        link.connect()
+        held = self.proc
+        if held is None or held.poll() is not None or not windows.ends_in(link.sock, held.pid):
+            link.close()
+            raise ConnectionError("the tunnel is not there any more")
+        return link
+
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
     def stop(self) -> None:
-        proc, self.proc = self.proc, None
-        if proc is None:
+        link, self.proc = self.proc, None
+        if link is None:
             return
-        if proc.poll() is None:
-            proc.terminate()
+        if link.poll() is None:
+            link.terminate()
             try:
-                proc.wait(3)
+                link.wait(3)
             except subprocess.TimeoutExpired:
-                proc.kill()
-        if proc.stderr:
-            proc.stderr.close()
+                link.kill()
+        if link.stderr:
+            link.stderr.close()
 
 
 # ---------------------------------------------------------------------------- scripts that run on the Spark
@@ -747,14 +790,7 @@ print(json.dumps(out))
 def admin_run(t: Target, password: str, actions: Sequence[str], timeout: float = 1500) -> Tuple[int, str, str]:
     """Run ADMIN on the Spark with the access key; the password travels on standard input only."""
     remote = "python3 -c " + shlex.quote(ADMIN) + "".join(" " + shlex.quote(a) for a in actions)
-    cmd = base_args(t) + [t.address, remote]
-    try:
-        done = subprocess.run(cmd, input=(password or "") + "\n", stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
-        return done.returncode, done.stdout, done.stderr
-    except subprocess.TimeoutExpired:
-        return 255, "", "timed out"
-    except OSError as exc:
-        return 255, "", str(exc)
+    return _finish(base_args(t) + [t.address, remote], (password or "") + "\n", timeout)
 
 
 def send_archive(t: Target, remote_dir: str, write: Callable[[IO[bytes]], None], timeout: float = 600) -> Tuple[int, str, str]:
@@ -771,51 +807,52 @@ def send_stream(t: Target, script: str, argv: Sequence[str], write: Callable[[IO
     remote = "bash -c " + shlex.quote(script) + " asaw-receive" + "".join(" " + shlex.quote(a) for a in argv)
     cmd = base_args(t) + [t.address, remote]
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        link = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **windows.QUIET)
     except OSError as exc:
         return 255, "", str(exc)
+    windows.tie(link)
     failure = [""]
 
     def feed() -> None:
         try:
-            write(proc.stdin)                                    # type: ignore[arg-type]
+            write(link.stdin)                                    # type: ignore[arg-type]
         except (OSError, ValueError) as exc:                     # the Spark closed the pipe: its own message says why
             failure[0] = str(exc)
         finally:
             try:
-                proc.stdin.close()                               # type: ignore[union-attr]
+                link.stdin.close()                               # type: ignore[union-attr]
             except OSError:
                 pass
 
     feeder = threading.Thread(target=feed, daemon=True)
     feeder.start()
     try:
-        out, err = _collect(proc, timeout)
+        out, err = _collect(link, timeout)
     except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait(5)
+        link.kill()
+        link.wait(5)
         return 255, "", "timed out"
     feeder.join(5)
-    return proc.returncode, out, err or failure[0]
+    return link.returncode, out, err or failure[0]
 
 
-def _collect(proc: "subprocess.Popen", timeout: float) -> Tuple[str, str]:
+def _collect(link: "subprocess.Popen", timeout: float) -> Tuple[str, str]:
     """Read what the remote side printed while another thread writes its standard input."""
     chunks: dict = {"out": b"", "err": b""}
 
     def drain(name: str, stream: IO[bytes]) -> None:
         chunks[name] = stream.read()
 
-    readers = [threading.Thread(target=drain, args=("out", proc.stdout), daemon=True),
-               threading.Thread(target=drain, args=("err", proc.stderr), daemon=True)]
+    readers = [threading.Thread(target=drain, args=("out", link.stdout), daemon=True),
+               threading.Thread(target=drain, args=("err", link.stderr), daemon=True)]
     for reader in readers:
         reader.start()
     try:
-        proc.wait(timeout)
+        link.wait(timeout)
         for reader in readers:
             reader.join(5)
     finally:
-        for stream in (proc.stdout, proc.stderr):
+        for stream in (link.stdout, link.stderr):
             try:
                 stream.close()                                   # type: ignore[union-attr]
             except (OSError, ValueError):

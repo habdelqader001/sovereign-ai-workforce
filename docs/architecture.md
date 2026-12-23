@@ -30,7 +30,7 @@
 | `evaluation/` | 30 synthetic cases, deterministic graders, metrics, promotion gates, recommendations. |
 | `api/`, `ui/` | FastAPI service and a single-file dashboard (no external requests). The file is generated: see [Development](development.md). |
 | `sysadmin/` | The AI System Assistant: rules for every command, the runner, conversations and the command log. |
-| `gateway/` | Runs on the operator's own computer, not on the Spark: finds Sparks, signs in over SSH, keeps the API keys in the keychain and serves the dashboard on `localhost:8780`. Standard library only. See [Connecting](connecting.md). |
+| `gateway/` | Runs on the operator's own computer, not on the Spark: finds Sparks, signs in over SSH, keeps the API keys in the keychain (on Windows: Credential Manager) and serves the dashboard on `localhost:8780`. Standard library only. See [Connecting](connecting.md). |
 
 Task content, documents and prompts never leave the machine. The control plane only issues
 read-only GETs for public documentation and metadata to the hosts in `config/trusted_sources.yaml`.

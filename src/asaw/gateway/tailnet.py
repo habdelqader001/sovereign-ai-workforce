@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from . import sshlink
+from . import proc, sshlink
 
 KEY = re.compile(r"^tskey-[A-Za-z0-9_-]{8,250}$")
 
@@ -374,19 +374,18 @@ def remote(t: sshlink.Target, action: str, options: Tuple[str, ...] = (), passwo
     """Run SCRIPT on the Spark. `access` is the extra key (access_key), when there is one. Returns (its answer, or None, and the last line ssh said on failure)."""
     cmd = sshlink.base_args(t) + [t.address, "python3 -c " + shlex.quote(SCRIPT.replace("@SSH_ACCESS_KEY@", access)) + "".join(" " + shlex.quote(a) for a in (action,) + options)]
     try:
-        done = subprocess.run(cmd, input=("" if action == "look" else (password or "") + "\n" + (key or "") + "\n"),
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        _code, out, err = proc.run(cmd, "" if action == "look" else (password or "") + "\n" + (key or "") + "\n", timeout)
     except subprocess.TimeoutExpired:
         return None, "it did not answer in time"
     except OSError as exc:
         return None, str(exc)
-    lines = done.stdout.strip().splitlines()
+    lines = out.strip().splitlines()
     try:
         answer = json.loads(lines[-1]) if lines else None
     except ValueError:
         answer = None
     if not isinstance(answer, dict):
-        return None, ((done.stderr or "").strip().splitlines() or ["no answer"])[-1][:200]
+        return None, (err.strip().splitlines() or ["no answer"])[-1][:200]
     return answer, ""
 
 
