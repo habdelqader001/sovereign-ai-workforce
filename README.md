@@ -71,4 +71,8 @@ accepted. See [Updates](docs/updates.md).
 ## More
 
 [Documentation](docs/README.md) · [Security](docs/security.md) · [Architecture](docs/architecture.md) ·
-[Development](docs/development.md)
+[Development](docs/development.md) · [Contributing](CONTRIBUTING.md)
+
+## License
+
+[Apache 2.0](LICENSE)
