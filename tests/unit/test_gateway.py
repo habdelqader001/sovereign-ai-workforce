@@ -1972,7 +1972,8 @@ class ApproverRoutesMatchTheApi(unittest.TestCase):
             if "POST" not in methods or not hasattr(route, "dependant"):
                 continue
             path = route.path.replace("{approval_id}", "7").replace("{job_id}", "job-20261222-101010-abc123") \
-                .replace("{action_id}", "a0123456789ab").replace("{cid}", "c0123456789ab")
+                .replace("{action_id}", "a0123456789ab").replace("{cid}", "c0123456789ab") \
+                .replace("{key}", "video").replace("{action}", "add")
             self.assertEqual(core.is_approver_route(path), needs_approver(route), route.path)
             checked += 1
         self.assertGreaterEqual(checked, 12)
