@@ -172,6 +172,7 @@ def system() -> dict[str, Any]:
                       "desktop": desktop_live.rules(),
                       "system_assistant": {"enabled": True, "session_permission": sysadmin.session_rules()["allowed"], "screen": sysadmin.session_rules()["screen"]},
                       "abilities": {"enabled": abilities.enabled()},
+                      "find_model": {"by_need": True},
                       "delete_runs": True}
     st["model_control"] = control.state(st, _running_tasks())     # a load in progress, and what would refuse one now
     return st
@@ -316,6 +317,7 @@ class EvaluateRef(BaseModel):
     model: str
     reason: str | None = None
     source: str | None = None        # the recipe source that was chosen, when the model needed a search
+    reviewed: bool = False           # the approver has read the review notes about it
 
 
 class RecipeSearch(BaseModel):
@@ -334,7 +336,7 @@ def model_evaluate_prepare(ref: EvaluateRef) -> dict[str, Any]:
 def model_evaluate(ref: EvaluateRef, actor: str = Depends(require_approver)) -> dict[str, Any]:
     """The approver's decision: download, stage, measure and request approval. Approving and activating stay separate."""
     from ..evaluation import onboard
-    return _guard(onboard.start, ref.model, actor, ref.reason, ref.source)
+    return _guard(onboard.start, ref.model, actor, ref.reason, ref.source, ref.reviewed)
 
 
 @app.post("/api/models/evaluate/search")
@@ -412,8 +414,8 @@ class AddByNameRequest(BaseModel):
 
 @app.post("/api/discovery/add", dependencies=[Depends(require_api)])
 def discovery_add(req: AddByNameRequest) -> dict[str, Any]:
-    """Look one model up by name in the scan's sources and evaluate every version found. Nothing is installed."""
-    from ..discovery.scout import lookup, parse_name
+    """Find a model by its name, whoever published it, and assess every version. Nothing is installed."""
+    from ..discovery.engine import lookup, parse_name
     try:
         parse_name(req.name)                                  # a name that cannot be looked up is refused before anything starts
     except ValueError as exc:
@@ -421,17 +423,33 @@ def discovery_add(req: AddByNameRequest) -> dict[str, Any]:
     return _spawn("discovery-by-name", lookup, req.name, req.dry_run)
 
 
+class NeedRequest(BaseModel):
+    need: str
+
+
+@app.post("/api/discovery/recommend", dependencies=[Depends(require_api)])
+def discovery_recommend(req: NeedRequest) -> dict[str, Any]:
+    """Models that suit a described need. The local model reads the description, which never leaves the Spark. Nothing is installed."""
+    from ..discovery import advisor
+    try:
+        need = advisor.clean(req.need)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    key = "discovery-by-need"
+    return _spawn(key, lambda: advisor.recommend(need, step=lambda name: _background[key].update(step=name)))
+
+
 SCANS_LISTED, LOOKUPS_LISTED = 5, 10
 
 
 @app.get("/api/discovery/scans", dependencies=[Depends(require_api)])
 def discovery_scans() -> list[dict[str, Any]]:
-    """The five most recent scans, as before, and with them the ten most recent models added by name."""
+    """The five most recent scans, and with them the ten most recent searches by name or by need."""
     recent = db.query("SELECT id, params FROM discovery_scans ORDER BY id DESC LIMIT 400")
     scans, lookups = [], []
     for r in recent:
-        by_name = bool((db.loads(r["params"], {}) or {}).get("by_name"))
-        (lookups if by_name else scans).append(r["id"])
+        params = db.loads(r["params"], {}) or {}
+        (lookups if params.get("by_name") or params.get("by_need") else scans).append(r["id"])
     wanted = scans[:SCANS_LISTED] + lookups[:LOOKUPS_LISTED]
     if not wanted:
         return []
@@ -445,6 +463,9 @@ def discovery_scans() -> list[dict[str, Any]]:
         if params.get("by_name"):
             r["kind"] = "by_name"
             r["by_name"] = res.get("by_name") or {"query": params.get("query")}
+        elif params.get("by_need"):
+            r["kind"] = "by_need"
+            r["by_need"] = res.get("by_need") or {"query": params.get("query")}
         else:
             r["kind"] = "scan"
         del r["results"], r["params"]

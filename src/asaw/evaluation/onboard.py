@@ -342,9 +342,10 @@ def _use_source(model_id: str, rec: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------- part 2: the approver's decision
-def start(model_id: str, actor: str, reason: str | None = None, source: str | None = None) -> dict[str, Any]:
+def start(model_id: str, actor: str, reason: str | None = None, source: str | None = None, reviewed: bool = False) -> dict[str, Any]:
     """Download, stage, measure and request approval. The API lets only the approver call this. `source`: the
-    entry of rec["sources"] that was picked, after a search."""
+    entry of rec["sources"] that was picked, after a search. `reviewed`: the approver has read what there is to review
+    about the publisher, the license and the files; without that word a model with such notes is not downloaded."""
     model_id = _check_id(model_id)
     with _lock:
         rec = get(model_id)
@@ -361,6 +362,10 @@ def start(model_id: str, actor: str, reason: str | None = None, source: str | No
         other = _busy_elsewhere(model_id)
         if other:
             raise ValueError(f"{other} is being evaluated right now. One model at a time.")
+        notes = [str(n) for n in (rec.get("facts") or {}).get("risks") or []]
+        if notes and not reviewed:
+            raise ValueError("Read the review notes first and confirm that you did. (An older dashboard cannot send that: update it.)")
+        rec["reviewed"] = {"by": actor, "at": db.now(), "notes": notes} if notes else None
         if chosen:
             rec["chosen"] = chosen
             rec["steps"] = [dict(s, status="pending", note="") if s["id"] in dict(RUN_STEPS) else s for s in rec["steps"] if s["id"] != "recipe"]
@@ -369,7 +374,7 @@ def start(model_id: str, actor: str, reason: str | None = None, source: str | No
         rec.update(phase="running", approver=actor, reason=reason or "", confirmed_at=db.now(), error="", tail=[])
         _save(rec)
         _launch(model_id, _run, rec)
-    log(logger, "evaluation_started", model=model_id, actor=actor, source=(chosen or {}).get("url"))
+    log(logger, "evaluation_started", model=model_id, actor=actor, reviewed=len(notes), source=(chosen or {}).get("url"))
     return rec
 
 
@@ -410,7 +415,8 @@ def _run(model_id: str, stop: threading.Event, rec: dict[str, Any]) -> None:
             _check_stop(stop)
             _step(rec, "stage", "running")
             staged = pipeline.stage_model(model_id, rec.get("approver") or "operator", "human",
-                                          ("approved with its download from the dashboard" + (": " + rec["reason"] if rec.get("reason") else ""))[:300])
+                                          ("approved with its download from the dashboard" + (": " + rec["reason"] if rec.get("reason") else "")
+                                           + ("; reviewed: " + "; ".join(rec["reviewed"]["notes"]) if rec.get("reviewed") else ""))[:600])
             if not staged.get("ok"):
                 raise StepFailed("The files on the Spark do not match the pinned versions: " + "; ".join(staged.get("problems") or []))
             _step(rec, "stage", "done", "image and weights match the pinned digest and revision")

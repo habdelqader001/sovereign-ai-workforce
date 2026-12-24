@@ -1,5 +1,10 @@
 # What changed
 
+## 1.4.0
+
+- Find a model: search by name, or describe your use case and get recommendations from the model on your Spark.
+- New versions show up as soon as you open Software updates.
+
 ## 1.3.0
 
 - Runs can use videos and make Word, Excel and PowerPoint files.

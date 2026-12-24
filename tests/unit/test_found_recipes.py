@@ -275,7 +275,7 @@ def test_from_no_recipe_to_an_evaluation_with_one_choice(unknown):
     for bad in (None, "s9", ""):
         with pytest.raises(ValueError):
             unknown.onboard.start(MODEL, "operator", None, bad)
-    unknown.onboard.start(MODEL, "operator", None, "s2")
+    unknown.onboard.start(MODEL, "operator", None, "s2", True)
     rec = wait(unknown.onboard, MODEL, ("done", "failed"))
     assert rec["phase"] == "done", rec
     assert [s["id"] for s in rec["steps"]][:5] == ["document", "check", "search", "recipe", "download"] and {s["status"] for s in rec["steps"]} == {"done"}
@@ -291,11 +291,11 @@ def test_from_no_recipe_to_an_evaluation_with_one_choice(unknown):
 def test_when_one_source_does_not_work_another_can_be_chosen(unknown):
     to_sources(unknown)
     unknown.seen["validate"] = {"ok": False, "error": "no tool calls"}
-    unknown.onboard.start(MODEL, "operator", None, "s1")
+    unknown.onboard.start(MODEL, "operator", None, "s1", True)
     rec = wait(unknown.onboard, MODEL, ("failed", "done"))
     assert rec["phase"] == "failed" and FakeManager.loaded == PROD
     unknown.seen["validate"] = {"ok": True}
-    unknown.onboard.start(MODEL, "operator", None, "s2")
+    unknown.onboard.start(MODEL, "operator", None, "s2", True)
     rec = wait(unknown.onboard, MODEL, ("done",))
     origin = unknown.registry.get(MODEL)["runtime"]["pinned_recipe"]["origin"]
     assert origin["url"] == "https://f.example/1" and [s["id"] for s in rec["steps"]].count("recipe") == 1

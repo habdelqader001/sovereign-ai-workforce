@@ -1645,6 +1645,7 @@ class Gateway:
     def versions(self, full: bool = False) -> Dict[str, Any]:
         """What the dashboard shows about versions. `full` adds the list with the notes."""
         own = install.source_root()
+        out = self.releases.summary()                          # before the list: a check that ends in between must not pass for finished with the old one
         known = self.releases.known()
         with self._lock:
             live = self.conn["state"] == "connected" and self._hint.get("spark") == (self.conn.get("spark") or {}).get("id")
@@ -1653,7 +1654,6 @@ class Gateway:
         mine = releases.version_of(own)
         latest = known[0]["version"] if known else None
         working = releases.is_working_copy(own)
-        out = self.releases.summary()
         # `version`: the published version whose files the Spark has exactly. `declared`: what its own version file says,
         # which is all that is known about a build that was never published.
         out.update(latest=latest, spark={"version": self._release_of(build, known), "build": build, "declared": declared if releases.valid(declared) else None},

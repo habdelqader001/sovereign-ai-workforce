@@ -931,7 +931,7 @@ dialog.dlg.sw-dlg { width: min(27rem, calc(100vw - 2rem)); }
 .sw-hero.s-bad .sw-mark { background: var(--bad-soft); color: var(--bad); }
 .btn.block { width: 100%; justify-content: center; height: 2.5rem; font-size: var(--fs-sm); }
 .sw-note { color: var(--text-3); font-size: var(--fs-xs); text-align: center; }
-.sw-links { display: flex; justify-content: center; gap: var(--sp-5); padding-top: var(--sp-2); font-size: var(--fs-sm); }
+.sw-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2) var(--sp-5); padding-top: var(--sp-2); font-size: var(--fs-sm); }
 .sw-back { display: inline-flex; align-items: center; gap: 0.375rem; align-self: flex-start; font-size: var(--fs-sm); }
 .ic.flip { transform: scaleX(-1); }
 .sw-parts { align-self: center; }
@@ -1166,10 +1166,40 @@ fieldset.bare:disabled { opacity: 0.7; }
 .flagrow > .st { font-weight: var(--fw-normal); cursor: help; }
 
 .pinrow { gap: 0.25rem 0.875rem; margin-top: 0.125rem; }
-/* Discovery: a model added by name */
-.add-model { width: 19rem; max-width: 100%; }
-.add-model-row > input { flex: 1; min-width: 0; }
-.add-model-row > .btn { flex: none; }
+/* Discovery: "Find a model" */
+dialog.dlg.fm-dlg { width: min(34rem, calc(100vw - 2rem)); }
+.fm { display: flex; flex-direction: column; gap: var(--sp-4); }
+.fm-way { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--sp-4); width: 100%; padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--r-3); background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.fm-way:hover:not([aria-disabled="true"]) { border-color: var(--accent-line); background: var(--surface-2); }
+.fm-way[aria-disabled="true"] { cursor: default; }
+.fm-way[aria-disabled="true"] strong { color: var(--text-3); }
+.fm-way > .ic:first-child { color: var(--accent); }
+.fm-way > .ic:last-child { color: var(--text-3); }
+.fm-row > input { flex: 1; min-width: 0; }
+.fm-row > .btn { flex: none; }
+.fm textarea { width: 100%; }
+.fm-examples { gap: var(--sp-2); }
+.fm-examples > .btn { white-space: normal; height: auto; text-align: left; }
+.fm-said { min-width: 0; color: var(--text-2); overflow-wrap: anywhere; white-space: normal; }
+.fm-asked { align-items: flex-start; gap: var(--sp-3); }
+.fm-asked > .linkbtn { flex: none; }
+.fm-list, .fm-picks { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fm-list > li { display: flex; align-items: center; gap: var(--sp-3); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.fm-list > li:last-child { padding-bottom: 0; border-bottom: 0; }
+.fm-pick { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--line-2); border-radius: var(--r-3); }
+.fm-pick-head, .fm-pick-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.fm-pick-head > h3 { min-width: 0; font-size: var(--fs-md); font-weight: var(--fw-medium); }
+.fm-pick-head > .st, .fm-pick-foot > .btn, .fm-pick-foot > .linkbtn { flex: none; }
+.fm-evidence { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
+.fm-also { display: flex; flex-direction: column; gap: var(--sp-2); }
+.fm-also > li { display: flex; flex-direction: column; min-width: 0; }
+.fm-watch { display: flex; gap: 0.375rem; color: var(--text-2); }
+.fm-watch > .ic { flex: none; margin-top: 0.125rem; color: var(--warn); }
+@media (max-width: 30rem) {
+  .fm-list > li { flex-wrap: wrap; }
+  .fm-list > li > .cell-main { flex-basis: 100%; }
+  .fm-pick-foot { flex-direction: column; align-items: flex-start; }
+}
 .suggest-row { align-items: center; gap: var(--sp-2); }
 .pack-list { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 0.125rem; }
 .pack-list > li { display: grid; grid-template-columns: minmax(4.5rem, auto) minmax(3.75rem, auto) auto; align-items: center; column-gap: var(--sp-2); font-size: var(--fs-xs); color: var(--text-2); }
@@ -1675,7 +1705,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     task: { running: ["run", "Running"], finished: ["ok", "Finished"], failed: ["bad", "Failed"] },
     approval: { pending: ["wait", "Pending"], approved: ["ok", "Approved"], denied: ["bad", "Denied"] },
     source: { fetched: ["ok", "Fetched"], cached: ["ok", "Cached"], stale: ["warn", "Stale"], unavailable: ["bad", "Unavailable"], skipped: ["neutral", "Skipped"] },
-    trust: { official: ["ok", "Official"], hardware_vendor: ["ok", "Hardware vendor"], backend: ["info", "Backend"], third_party: ["warn", "Third party"], community: ["warn", "Community"] },
+    trust: { official: ["ok", "Official"], verified: ["ok", "Verified"], established: ["info", "Established"], hardware_vendor: ["ok", "Hardware vendor"], backend: ["info", "Backend"], third_party: ["warn", "Third party"], community: ["warn", "Community"], unverified: ["warn", "Unverified"] },
     confidence: { high: ["ok", "High"], medium: ["info", "Medium"], low: ["warn", "Low"] },
     verdict: { confirmed: ["ok", "Confirmed"], disputed: ["bad", "Disputed"], unclear: ["warn", "Unclear"] },
     severity: { high: ["bad", "High"], medium: ["warn", "Medium"], low: ["neutral", "Low"] },
@@ -1702,7 +1732,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     jobs: { list: null, examples: null, error: null, selected: null, detail: null, detailError: null, artifact: null },
     runCache: new Map(),                // job id -> finished job record without events
     bench: { runs: null, error: null, selected: null, results: null, resultsFor: null, resultsError: null, recs: null, recsError: null },
-    disc: { scans: null, error: null, last: null, scanError: null, addName: "", addError: null, addBusy: false, addFor: null, lastAdd: null, evals: null, evalsMissing: false },
+    disc: { scans: null, error: null, last: null, scanError: null, addName: "", addError: null, addBusy: false, addFor: null, lastAdd: null, needText: "", needError: null, needBusy: false, needFor: null, lastNeed: null, evals: null, evalsMissing: false },
     appr: { list: null, error: null },
     mem: { list: null, facts: null, log: null, error: null, missing: false, tried: null },      // the agent memory: notes, limits and counts, change log
     uploads: undefined                  // {limits} once asked; null when this server does not take uploads
@@ -3003,7 +3033,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   }
   function taskLabel(key) {
     const p = taskParts(key);
-    const name = own({ discovery: "Discovery scan", "discovery-by-name": "Model lookup by name", document: "Documentation refresh", validate: "Profile validation", benchmark: "Benchmark", load: "Model load", unload: "Model unload" }, p.type) || ("Task " + p.type);
+    const name = own({ discovery: "Discovery scan", "discovery-by-name": "Model lookup by name", "discovery-by-need": "Model search by use case", document: "Documentation refresh", validate: "Profile validation", benchmark: "Benchmark", load: "Model load", unload: "Model unload" }, p.type) || ("Task " + p.type);
     return p.model ? name + " for " + p.model : name;
   }
   function taskRunning(key) { const s = tasks.seen.get(key); return !!s && s.status === "running"; }
@@ -3025,7 +3055,8 @@ p.sa-meta { margin: 0; white-space: normal; }
       const prev = tasks.seen.get(key);
       if (prev && prev.localStart && prev.localStart > sentAt) continue;     // snapshot is older than our own start request
       if (!prev || prev.status !== t.status) changed = true;
-      tasks.seen.set(key, { status: t.status, started_at: t.started_at });
+      if (prev && prev.step !== t.step) changed = true;
+      tasks.seen.set(key, { status: t.status, started_at: t.started_at, step: t.step });
       if (prev && prev.status === "running" && t.status !== "running") settleTask(key, t, null);
     }
     for (const entry of Array.from(tasks.seen.entries())) {
@@ -3036,6 +3067,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       changed = true;
       if (prev.status === "running") {
         stopFast(key);
+        Object.keys(FM_TASK).forEach(function (k) { if (FM_TASK[k] === key) fmDone(k); });
         notify("error", taskLabel(key) + " is no longer tracked by the server (the API process may have restarted). Check the result before starting it again.");
       }
     }
@@ -3049,6 +3081,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   // Quicker polling of /api/tasks/{key} for keys the server can route (the discovery scan).
   function fastWatch(key) {
     if (tasks.unroutable.has(key) || tasks.fast.has(key)) return;
+    const every = key === FM_TASK.need || key === FM_TASK.name ? 1000 : TASK_POLL_MS;      // someone is watching these
     const tick = async function () {
       tasks.fast.delete(key);
       if (!state.token || !taskRunning(key)) return;
@@ -3056,11 +3089,12 @@ p.sa-meta { margin: 0; white-space: normal; }
       try { t = await api(taskUrl(key)); }
       catch (err) { if (!isAuth(err) && err.status === 404) tasks.unroutable.add(key); return; }
       if (!state.token || !taskRunning(key)) return;       // settled meanwhile through the status poll
-      if (!t || t.status === "running") { tasks.fast.set(key, setTimeout(tick, TASK_POLL_MS)); return; }
+      if (t && t.status === "running" && t.step && t.step !== tasks.seen.get(key).step) { tasks.seen.get(key).step = t.step; onTasksChanged(); }
+      if (!t || t.status === "running") { tasks.fast.set(key, setTimeout(tick, every)); return; }
       tasks.seen.set(key, { status: t.status, started_at: t.started_at });
       settleTask(key, t, t);
     };
-    tasks.fast.set(key, setTimeout(tick, TASK_POLL_MS));
+    tasks.fast.set(key, setTimeout(tick, every));
   }
   async function settleTask(key, brief, full) {
     stopFast(key);
@@ -3071,10 +3105,17 @@ p.sa-meta { margin: 0; white-space: normal; }
     }
     if (!state.token) return;
     const out = describeTask(key, t);
-    const p = taskParts(key);
-    if (p.model) logAction(p.model, out.kind, out.text); else notify(out.kind, out.text);
+    const p = taskParts(key), search = key === FM_TASK.name ? "name" : key === FM_TASK.need ? "need" : null;
+    if (p.model) logAction(p.model, out.kind, out.text);
+    else if (!search) notify(out.kind, out.text);
+    else if (!fmOn()) notify(out.kind, out.text, undefined, { label: "Show", onClick: function () { go("discovery"); fmOpen(search); } });      // the open dialog shows it itself
     if (key === "discovery" && t && t.result && typeof t.result === "object") state.disc.last = t.result;
-    if (key === "discovery-by-name") {                     // a model added by name: its outcome is shown on the Discovery page, found or not
+    if (search) fmDone(search);
+    if (key === FM_TASK.need) {
+      if (t && t.status !== "failed" && t.result && typeof t.result === "object") state.disc.lastNeed = t.result;
+      else state.disc.needError = "The search did not finish: " + ((t && t.error) || "the server recorded no error message") + ". Try again.";
+    }
+    if (key === FM_TASK.name) {                            // found or not, the dialog shows the outcome
       if (t && t.status !== "failed" && t.result && typeof t.result === "object") state.disc.lastAdd = t.result;
       else state.disc.addError = "The lookup did not finish: " + ((t && t.error) || "the server recorded no error message") + ". Nothing was changed. Try again.";
     }
@@ -3111,6 +3152,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       const b = r.by_name || {};
       return { kind: b.status === "found" ? "ok" : "error", text: String(b.message || (label + " finished.")) + (b.status === "found" ? " Nothing was installed." : " Nothing was scanned in its place.") };
     }
+    if (type === "discovery-by-need") { const b = r.by_need || {}; return { kind: b.status === "found" || b.status === "closest" ? "ok" : "error", text: String(b.message || (label + " finished.")) }; }
     if (type === "discovery") return { kind: "ok", text: "Discovery scan finished: " + n(r.candidates) + " candidates ranked, " + n(r.recorded_as_discovered) + " recorded in the registry, " + n(r.installed) + " installed. Nothing was downloaded." };
     if (type === "validate") return { kind: r.required_passed ? "ok" : "error", text: label + " finished: required tests " + (r.required_passed ? "passed" : "did not all pass") + "; profile version " + n(r.profile_version) + " is '" + n(r.profile_status) + "'." };
     if (type === "benchmark") { const s = r.summary || {}; return { kind: "ok", text: label + " finished: run #" + n(r.run_id) + " (" + n(r.suite) + "), " + n(s.passed) + " of " + n(s.cases) + " cases passed." }; }
@@ -4177,6 +4219,8 @@ p.sa-meta { margin: 0; white-space: normal; }
     swLoad(false);
     return d;
   }
+  // Opening the dialog asks GitHub too, at most once a minute, unless automatic checks are off.
+  function swDue(data, now) { return data.trusted !== false && data.auto !== false && Math.abs(now / 1000 - (data.checked || 0)) > 60; }
   // Asks the gateway what it knows; with `refresh` GitHub is asked first.
   async function swLoad(refresh) {
     if (!sw || sw.busy) return;
@@ -4185,9 +4229,13 @@ p.sa-meta { margin: 0; white-space: normal; }
     mine.busy = "check"; mine.error = ""; swDraw();
     try {
       mine.data = await gwCall("/gateway/releases", refresh ? { refresh: true } : {}, refresh ? 180000 : 30000);
+      // a check was under way already: its answer is the one to show
+      for (let i = 0; mine.data.checking && i < 30 && sw === mine; i++) {
+        await new Promise(function (done) { setTimeout(done, 1000); });
+        mine.data = await gwCall("/gateway/releases", {}, 30000);
+      }
       if (refresh) await gwRefresh();
-      // never asked yet: ask once, unless that was switched off
-      if (!refresh && mine.data.trusted !== false && !mine.data.checked && mine.data.auto !== false) { mine.busy = null; return swLoad(true); }
+      if (!refresh && sw === mine && swDue(mine.data, Date.now())) { mine.busy = null; return swLoad(true); }
     } catch (err) { mine.error = gwErr(err); }
     mine.busy = null;
     if (sw === mine) swDraw();
@@ -4209,10 +4257,11 @@ p.sa-meta { margin: 0; white-space: normal; }
   }
   function swStatusView() {
     const s = swStatus(sw.data || undefined), out = [];
-    const failed = sw.error || (s.error && !s.target && s.trusted);
+    const failed = sw.error || (s.trusted && s.error);
     const checking = sw.busy === "check" || (s.state === "checking" && !failed);
     const installed = s.spark.version || s.own.version;
-    const check = function (primary) { return btn(failed ? "Try again" : "Check for updates", function () { swLoad(true); }, { cls: primary ? "primary block" : "block", icon: "refresh", id: "sw-check" }); };
+    let checkable = false;           // is there a way to check in what is shown? If not, a link below is it
+    const check = function (primary) { checkable = true; return btn(failed ? "Try again" : "Check for updates", function () { swLoad(true); }, { cls: primary ? "primary block" : "block", icon: "refresh", id: "sw-check" }); };
     if (sw.busy === "plan") out.push(swHero("run", "st-running", "Preparing the update…"));
     else if (s.own.busy) out.push(swHero("run", "st-running", s.own.busy === "installing" ? "Restarting…" : "Downloading…", "The app restarts by itself when it is ready."));
     else if (checking) out.push(swHero("run", "st-running", "Checking for updates…", installed ? "Version " + installed : null));
@@ -4223,7 +4272,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     } else if (failed) {
       out.push(swHero("warn", "alert", "Couldn't check for updates", installed ? "Version " + installed + " is installed." : null));
       out.push(check(true));
-      out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(sw.error || s.error)); }));
+      out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(failed)); }));
     } else if (s.state === "offline") {
       out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? swAppName() : "dashboard") + " is version " + s.own.version + "." : null));
       out.push(check(true));
@@ -4237,6 +4286,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       out.push(swHero("ok", "st-done", "Up to date", installed ? "Version " + installed : null));
       out.push(check(false));
     }
+    if (failed && s.state === "available" && !checking && !sw.busy) out.push(h("p", { class: "sw-note", role: "status" }, tipped("Couldn't check for newer versions.", String(failed))));
     if (s.own.problem && !s.own.busy && !checking) out.push(h("p", { class: "sw-note", role: "status" }, s.own.problem));
     // the parts only when they differ: a summary, never a table of everything
     if (s.conn && s.spark.version && s.own.version && s.spark.version !== s.own.version && !checking) {
@@ -4248,6 +4298,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     const notes = s.target ? swNotes(s.target) : null;
     if (notes && !checking) out.push(details("sw-new", "What's new", function () { return ul(notes, "tight small"); }));
     out.push(h("div", { class: "sw-links" },
+      gwHas("releases") && !checkable && !checking && !sw.busy && !s.own.busy ? linkBtn("sw-check", "Check for updates", function () { swLoad(true); }, { class: "linkbtn quiet" }) : null,
       gwHas("releases") ? linkBtn("sw-history", "Version history", function () { sw.view = "history"; swDraw(); }, { class: "linkbtn quiet" }) : null,
       linkBtn("sw-advanced", "Advanced details", function () { sw.view = "advanced"; swDraw(); }, { class: "linkbtn quiet" })));
     return out;
@@ -4325,7 +4376,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   function swHistory() {
     const data = sw.data || {}, items = Array.isArray(data.items) ? data.items : [], s = swStatus(sw.data || undefined), here = s.spark.verified ? s.spark.version : null, base = s.spark.version;
     const out = [swBack()];
-    if (sw.busy === "check" && !items.length) { out.push(loading("Loading…")); return out; }
+    if (sw.busy === "check") { out.push(loading("Loading…")); return out; }
     if (data.trusted === false) out.push(callout("warn", h("p", null, "This copy of the dashboard accepts no published version.")));
     if ((data.refused || []).length) out.push(details("sw-refused", plural(data.refused.length, "version") + " not offered", function () { return ul(data.refused.map(function (r) { return String(r.why); }), "tight small"); }));
     if (!items.length) { out.push(muted(data.checked ? "No version has been published yet." : "Not checked yet.")); return out; }
@@ -4362,7 +4413,7 @@ p.sa-meta { margin: 0; white-space: normal; }
         ["Latest release", s.latest || h("span", { class: "muted" }, "None known")],
         ["Last checked", data.checked ? timeEl(new Date(data.checked * 1000).toISOString(), true) : h("span", { class: "muted" }, "Never")]]),
       gwHas("releases") ? h("div", { class: "stack g2" },
-        toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
+        toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours and when this window opens. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
         a ? toggle("sw-app-auto", "Update the " + swAppName() + " automatically", "A new version is downloaded and checked (signed by the publisher" + (gwOnWindows() ? "" : ", accepted by Apple") + "), then the app restarts as it once the dashboard has not been used for ten minutes.",
           a.auto !== false, !a.can, function (on) { return gwCall("/gateway/app-update/auto", { on: on }); }, function (v) { a.auto = v; }) : null) : null,
       sync ? h("div", { class: "sw-sync" },
@@ -9725,26 +9776,26 @@ p.sa-meta { margin: 0; white-space: normal; }
   VIEWS.discovery = {
     build: function (root) {
       const U = ui.disc = { tab: "pipeline", stage: null, tabsHost: h("div"), panel: h("div", { class: "tabpanel stack g4", role: "tabpanel", id: "disc-panel", tabindex: "-1" }), scanHost: h("div", { class: "page-actions" }),
-        addHost: h("div", { class: "add-model-host" }) };
+        findHost: h("div", { class: "page-actions" }) };
       put(root,
         h("header", { class: "page-head" },
           h("div", { class: "page-title" }, h("h1", { tabindex: "-1" }, "Discovery & evaluation"),
             hint("Candidates move through documentation, a compatibility check, staging, validation and benchmarks before an approver can approve and activate them. Nothing is promoted automatically.\n"
               + "Nothing is installed by a scan: it reads public metadata from the server's allow-listed sources, checks whether each candidate fits this device and ranks the results. It downloads no weights, containers or code, and records nothing in the registry. "
               + "Evaluate on a result takes one model further, and asks you before it downloads anything.", "Discovery & evaluation")),
-          h("div", { class: "page-actions" }, U.addHost, U.scanHost)),
+          h("div", { class: "page-actions" }, U.scanHost, U.findHost)),
         U.tabsHost, rowKeys(U.panel));
     },
     enter: function () { renderDiscovery(); loadDiscovery(); },
     reload: function () { state.modelsAt = 0; loadDiscovery(); },
-    onTasks: function () { renderScanControls(); renderAddForm(); if (ui.disc && ui.disc.tab === "scans" && state.view === "discovery") renderDiscovery(); },
-    onSystem: function () { renderScanControls(); }
+    onTasks: function () { renderScanControls(); renderFind(); fmFollow(); if (ui.disc && ui.disc.tab === "scans" && state.view === "discovery") renderDiscovery(); },
+    onSystem: function () { renderScanControls(); if (fmOn() && fm.view === "choose") fmDraw(false); }
   };
   async function loadDiscovery() {
     const D = state.disc, seq = ++seqs.disc;
     if (!ui.disc) return;
     if (taskRunning("discovery")) fastWatch("discovery");
-    if (taskRunning("discovery-by-name")) fastWatch("discovery-by-name");
+    Object.keys(FM_TASK).forEach(function (k) { if (taskRunning(FM_TASK[k])) fastWatch(FM_TASK[k]); });
     const res = await Promise.allSettled([api("/api/discovery/scans"), fetchModels(15000), state.bench.recs ? null : api("/api/recommendations"), api("/api/evaluations")]);
     if (seq !== seqs.disc || !state.token) return;
     if (res.some(function (r) { return r.status === "rejected" && isAuth(r.reason); })) return;
@@ -9797,7 +9848,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     const f = rec.facts || {}, sites = Array.isArray(f.search_sites) && f.search_sites.length ? f.search_sites.map(String) : ["Hugging Face", "GitHub"];
     const page = h("input", { type: "text", inputmode: "url", id: "eval-page", autocomplete: "off", spellcheck: "false", maxlength: "500", placeholder: "https://", "aria-describedby": "eval-page-help" });
     approverDialog({
-      title: "Search outside the trusted lists?", sub: rec.model_id,
+      title: "Search for how to run it?", sub: rec.model_id,
       lines: ["Neither NVIDIA nor vLLM has a recipe for this model.",
         "The Spark searches " + sites.slice(0, -1).join(", ") + " and " + sites[sites.length - 1] + ". Only the model's name is sent.",
         "You choose the source. Nothing is downloaded before that."],
@@ -9825,6 +9876,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   function evalChoose(rec) {
     const f = rec.facts || {}, sources = Array.isArray(rec.sources) ? rec.sources : [], risks = Array.isArray(f.risks) ? f.risks.map(String).filter(function (r) { return r.indexOf("how to run it comes from") !== 0; }) : [];
     let pick = null;
+    const seen = risks.length ? h("input", { type: "checkbox", id: "eval-risks-seen" }) : null;
     const list = h("ul", { class: "src-list plain", role: "radiogroup", "aria-label": "Sources, lowest risk first" }, sources.map(function (s) {
       const id = "eval-src-" + s.id, r = RISK[s.level] || RISK.high;
       const radio = h("input", { type: "radio", name: "eval-source", id: id, value: String(s.id) });
@@ -9843,11 +9895,12 @@ p.sa-meta { margin: 0; white-space: normal; }
     lines.push("It is used for runs only after your approval.");
     approverDialog({
       title: "How should " + rec.model_id + " be run?", sub: plural(sources.length, "source") + ", lowest risk first" + (isNum(f.pages_read) ? " · " + f.pages_read + " pages read" : ""), lines: lines, cls: "wide",
-      extra: [list, risks.length ? callout("warn", [h("p", null, h("strong", null, "Also noted about the model: ")), ul(risks, "tight small")]) : null],
+      extra: [list, risks.length ? callout("warn", [h("p", null, h("strong", null, "Also noted about the model: ")), ul(risks, "tight small"), h("label", { class: "check", for: "eval-risks-seen" }, seen, h("span", null, "I have read these and want to go ahead"))]) : null],
       submitLabel: "Use this source and evaluate",
       run: async function (token) {
         if (!pick) throw new Error("Choose a source first.");
-        await api("/api/models/evaluate", { method: "POST", body: { model: rec.model_id, source: pick }, approverToken: token });
+        if (seen && !seen.checked) throw new Error("Tick that you have read the review notes, or cancel.");
+        await api("/api/models/evaluate", { method: "POST", body: { model: rec.model_id, source: pick, reviewed: !!(seen && seen.checked) }, approverToken: token });
         state.disc.evals = (await api("/api/evaluations")) || [];
         renderDiscovery();
         evalWatch();
@@ -9875,7 +9928,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       reasonLabel: "Reason (optional, recorded with the staging)", submitLabel: img.matches && !want.length ? "Evaluate" : "Download and evaluate",
       run: async function (token, reason) {
         if (seen && !seen.checked) throw new Error("Tick that you have read the review flags, or cancel.");
-        const body = { model: rec.model_id };
+        const body = { model: rec.model_id, reviewed: !!seen };
         if (reason) body.reason = reason;
         await api("/api/models/evaluate", { method: "POST", body: body, approverToken: token });
         state.disc.evals = (await api("/api/evaluations")) || [];
@@ -9930,70 +9983,11 @@ p.sa-meta { margin: 0; white-space: normal; }
     const U = ui.disc;
     if (!U) return;
     const running = taskRunning("discovery");
-    const b = btn(running ? "Scanning…" : "Scan sources", startScan, { cls: "primary", icon: running ? "st-running" : "scan", id: "scan-run",
+    const b = btn(running ? "Scanning…" : "Scan sources", startScan, { icon: running ? "st-running" : "scan", id: "scan-run",
       tip: "A dry run: reads public metadata only and ranks the candidates. Installs nothing and records nothing in the registry." });
     lock(b, running);
     if (running) b.querySelector(".ic").classList.add("spin");
     swap(U.scanHost, [b]);
-  }
-  // ---- a model added by name: looked up in the scan's own sources, every version evaluated like a scan result
-  function renderAddForm() {
-    const U = ui.disc, D = state.disc;
-    if (!U) return;
-    const running = taskRunning("discovery-by-name") || D.addBusy;
-    const input = h("input", { type: "text", id: "disc-add-name", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "120",
-      placeholder: "Add a model by name", "aria-label": "Add a model by name, for example DeepSeek-V4.1-Flash", "aria-describedby": "disc-add-help disc-add-msg" });
-    input.value = D.addName || "";
-    input.addEventListener("input", function () { D.addName = input.value; });
-    const go2 = btn(running ? "Looking…" : "Add", null, { type: "submit", icon: running ? "st-running" : "plus", id: "disc-add-go",
-      tip: "Looks the name up in the sources the scan uses and checks every version it finds against this Spark's memory. Capital letters, dashes and spaces make no difference. Nothing is installed or recorded." });
-    lock(go2, running);
-    if (running) go2.querySelector(".ic").classList.add("spin");
-    const form = h("form", { class: "add-model", novalidate: true, "aria-label": "Add a model by name" },
-      h("div", { class: "row nowrap add-model-row" }, input, go2),
-      h("span", { class: "vh", id: "disc-add-help" }, "Looks the name up in the sources the scan uses: NVIDIA's recipe catalog, the configured shortlist and the trusted publishers on the Hugging Face Hub. "
-        + "Every version it finds is checked against this Spark's memory and ranked like a scan result. Nothing is installed or recorded."),
-      h("p", { class: "form-msg", id: "disc-add-msg", role: "alert" }, D.addError || ""));
-    form.addEventListener("submit", function (ev) { ev.preventDefault(); addByName(input.value); });
-    swap(U.addHost, [form]);
-  }
-  async function addByName(raw) {
-    const D = state.disc, name = String(raw || "").replace(/\s+/g, " ").trim();
-    if (taskRunning("discovery-by-name") || D.addBusy) return;
-    D.addName = name;
-    if (!name) { D.addError = "Enter the name of a model, for example DeepSeek-V4.1-Flash."; renderAddForm(); const f = document.getElementById("disc-add-name"); if (f) f.focus(); return; }
-    D.addBusy = true; D.addError = null; D.lastAdd = null; D.addFor = name;
-    renderAddForm();
-    let refused = false;
-    try {
-      const r = (await api("/api/discovery/add", { method: "POST", body: { name: name, dry_run: true } })) || {};
-      if (r.task && (r.started || r.status === "already running")) noteTaskStarted(String(r.task));
-      if (!r.started) notify("info", "A lookup by name is already running; this page is following it.");
-      ui.disc.tab = "scans";
-    } catch (err) {
-      if (isAuth(err)) { D.addBusy = false; return; }
-      refused = true;
-      // A Spark that has not been updated yet has no such address: say that, not "not found".
-      D.addError = err.status === 404 || err.status === 405 ? "This Spark runs an earlier version, which cannot add a model by name. Update it in Software updates."
-        : err.status === 400 ? String(err.message) : "The lookup could not be started: " + errText(err);
-      D.addFor = null;
-    }
-    D.addBusy = false;
-    renderDiscovery();
-    if (refused) { const f = document.getElementById("disc-add-name"); if (f) f.focus(); }
-  }
-  // What the last lookup from this page found, or that it found nothing: said here, where the name was typed.
-  function addOutcome() {
-    const D = state.disc, running = taskRunning("discovery-by-name") || D.addBusy, r = D.lastAdd, b = r && r.by_name ? r.by_name : null;
-    if (running) return loading("Looking up “" + (D.addFor || D.addName || "the name") + "”…");
-    if (!b) return null;
-    if (b.status === "found") return callout(b.fit === 0 ? "warn" : "ok", h("p", null, String(b.message || "Added by name.")));
-    const tries = Array.isArray(b.suggestions) ? b.suggestions.map(String) : [], out2 = Array.isArray(b.outside_trusted_list) ? b.outside_trusted_list.map(String) : [];
-    return callout(b.status === "unreachable" ? "bad" : "warn", [
-      h("p", null, h("strong", null, b.status === "unreachable" ? "The lookup could not be done. " : "No match. "), String(b.message || "")),
-      tries.length ? h("div", { class: "row wrap suggest-row" }, h("span", { class: "small" }, "Close matches:"),
-        tries.map(function (id) { return btn(id, function () { state.disc.addName = id; addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
-      out2.length ? h("p", { class: "small" }, h("span", { class: "tipped", tabindex: "0", "data-tip": "They were not evaluated. Trusted publishers are listed in config/trusted_sources.yaml on the Spark." }, "Under untrusted publishers: "), out2.join(", ")) : null]);
   }
   async function startScan() {
     const b = document.getElementById("scan-run");
@@ -10015,7 +10009,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     const U = ui.disc, D = state.disc;
     if (!U) return;
     renderScanControls();
-    renderAddForm();
+    renderFind();
     const list = modelList(), scans = D.scans ? D.scans.length : undefined;
     const key = [list.length, scans].join("|");
     if (key !== U.tabsKey || !U.bar) {
@@ -10061,8 +10055,8 @@ p.sa-meta { margin: 0; white-space: normal; }
       STATE_PATH.map(function (s, i) { return [i ? icon("chev-right", "pipe-sep") : null, cell(s, statusOf("modelState", s).label, counts[s] || 0, "Next: " + PIPELINE_STEP[s])]; }),
       h("span", { class: "pipe-gap" }), cell("off", "Off the path", off, "Rejected or quarantined. Only an approver can return a model to discovered.")));
     if (!list.length) {
-      out.push(h("div", { class: "card" }, emptyState({ icon: "discovery", title: "No candidates yet", text: "Scan the sources, or add a model by name.",
-        actions: [btn("Scan sources", startScan, { cls: "sm primary", icon: "scan" })] })));
+      out.push(h("div", { class: "card" }, emptyState({ icon: "discovery", title: "No candidates yet", text: "Find a model, or scan the sources.",
+        actions: [btn("Scan sources", startScan, { cls: "sm", icon: "scan" })] })));
       return;
     }
     const shown = list.filter(function (m) { return !U.stage || (U.stage === "off" ? (m.state === "rejected" || m.state === "quarantined") : m.state === U.stage); });
@@ -10080,7 +10074,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       rows: shown.map(function (m) {
         const f = riskFlags(m), r = m.resources || {}, e = r.estimate, rec = recs.find(function (c) { return c.model_id === m.model_id; }), b = m.benchmark, pv = profileVerdict(m.profile);
         const flags = [];
-        if (f.trust) { const ts = statusOf("trust", f.trust); flags.push(st(ts.kind, ts.label, "Publisher trust tier from the trusted-sources list.")); }
+        if (f.trust) { const ts = statusOf("trust", f.trust); flags.push(st(ts.kind, ts.label, ((m.metadata || {}).assessment || {}).publisher ? "Publisher: " + m.metadata.assessment.publisher.why + "." : "Who published it.")); }
         if (f.license.length) flags.push(st("warn", "License", f.license.join("\n")));
         if (f.security.length) flags.push(st("warn", plural(f.security.length, "security note"), f.security.join("\n")
           + (m.profile && m.profile.security_notes ? "\nThe documentation scan recorded " + plural(m.profile.security_notes, "note") + " more; see the cookbook." : "")));
@@ -10105,6 +10099,10 @@ p.sa-meta { margin: 0; white-space: normal; }
       const b = scan.by_name || {};
       return "“" + String(b.query || "?") + "” · " + when + " · " + (n ? plural(n, "version") : b.status === "unreachable" ? "sources not reachable" : "nothing matched");
     }
+    if (scan.kind === "by_need") {
+      const q = String((scan.by_need || {}).query || "?");
+      return "“" + (q.length > 60 ? q.slice(0, 60).replace(/\s+\S*$/, "") + "…" : q) + "” · " + when + " · " + (n ? n + " recommended" : "nothing recommended");
+    }
     return "Scan #" + scan.id + " · " + when + " · " + plural(n, "candidate") + (scan.dry_run ? "" : " · recorded");
   }
   // Does it fit? For a model added by name the figures are shown as well, and a GGUF repository lists each of its packings with its own answer.
@@ -10127,15 +10125,15 @@ p.sa-meta { margin: 0; white-space: normal; }
     return h("div", { class: "cell-main" }, mark, h("span", { class: "cell-sub num" }, fnum(m.required_total_gb, 0) + " of " + fnum(m.device_gb, 0) + " GiB"));
   }
   function scanBody(scan) {
+    if (scan.kind === "by_need") return (scan.shortlist || []).length ? needResults(scan, false) : [h("p", { class: "small" }, String((scan.by_need || {}).message || "Nothing was recommended."))];
     const list = Array.isArray(scan.shortlist) ? scan.shortlist : [], notes = Array.isArray(scan.notes) ? scan.notes : [];
     const named = scan.kind === "by_name", b = named ? (scan.by_name || {}) : null;
-    const tries = b && Array.isArray(b.suggestions) ? b.suggestions.map(String) : [], out2 = b && Array.isArray(b.outside_trusted_list) ? b.outside_trusted_list.map(String) : [];
+    const tries = b && Array.isArray(b.suggestions) ? b.suggestions.map(String) : [];
     return [
       scan.dry_run ? null : h("div", { class: "row wrap" }, st("warn", "Candidates were recorded as discovered")),
       b && b.message && b.status !== "found" ? h("p", { class: "small" }, String(b.message)) : null,
       tries.length ? h("div", { class: "row wrap suggest-row" }, h("span", { class: "small" }, "Close matches:"),
-        tries.map(function (id) { return btn(id, function () { state.disc.addName = id; addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
-      out2.length ? details("scan-out-" + idOf(scan.id), plural(out2.length, "more") + " under untrusted publishers, not evaluated", function () { return ul(out2, "tight small"); }) : null,
+        tries.map(function (id) { return btn(id, function () { fmOpen("name"); addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
       notes.length ? details("scan-notes-" + idOf(scan.id), plural(notes.length, "note"), function () { return ul(notes.map(String), "tight small"); }) : null,
       list.length
         ? table({ caption: "Shortlist of scan " + scan.id, key: "scan-" + idOf(scan.id), plain: true, bare: true,
@@ -10158,7 +10156,7 @@ p.sa-meta { margin: 0; white-space: normal; }
                 h("div", { class: "cell-main" }, h("span", { class: "cell-title" }, String(c.model_id)),
                   h("span", { class: "cell-sub" }, [funit(c.size_gb, "GB", 1), c.license ? String(c.license) : null].filter(Boolean).join(" · ")),
                   details("why-" + key, "Details", more)),
-                fnum(c.score, 3), c.added_by_name ? fitCell(c, key) : (c.fits_128gb ? st("ok", "Fits") : st("bad", "Does not fit")), statusEl("trust", c.publisher_trust),
+                fnum(c.score, 3), c.added_by_name ? fitCell(c, key) : (c.fits_128gb ? st("ok", "Fits") : st("bad", "Does not fit")), statusEl("trust", c.publisher_trust, ((c.assessment || {}).publisher || {}).why || null),
                 c.registry_state ? statusEl("modelState", c.registry_state) : h("span", { class: "muted" }, "Not registered"),
                 evalCell(c)];
             }) })
@@ -10168,27 +10166,250 @@ p.sa-meta { margin: 0; white-space: normal; }
     const id = String(c.model_id), rec = evalRec(id), far = ["awaiting_approval", "approved", "active"].indexOf(c.registry_state) >= 0;
     if (far) return linkBtn(null, "Open in registry", function () { go("models", id); });
     if (rec && (EVAL_ACTIVE.indexOf(rec.phase) >= 0 || ["prepared", "no_recipe", "sources"].indexOf(rec.phase) >= 0)) return st("run", EVAL_ACTIVE.indexOf(rec.phase) >= 0 ? (rec.phase === "searching" ? "Searching" : "Evaluating") : "Your decision");
-    if (!c.fits_128gb || state.disc.evalsMissing || c.registry_state === "rejected" || c.registry_state === "quarantined") return null;
+    if (!c.fits_128gb || (c.standing || {}).kind === "bad" || (c.assessment || {}).site || ((c.assessment || {}).blocking || []).length || state.disc.evalsMissing || c.registry_state === "rejected" || c.registry_state === "quarantined") return null;
     return btn("Evaluate…", function (b) { evalPrepare(id, b); }, { cls: "sm", icon: "play", id: "eval-" + idOf(id),
       tip: "Records " + id + " and checks it (nothing is downloaded), then asks you once before it downloads, stages and benchmarks it." });
   }
   function discScans(out) {
     const D = state.disc, running = taskRunning("discovery"), last = D.last;
-    const added = addOutcome();
-    if (added) out.push(added);
     if (running) out.push(loading("Scanning the sources…"));
     else if (last) out.push(muted("Last scan: " + (last.candidates === undefined ? "?" : last.candidates) + " ranked, " + (last.recorded_as_discovered || 0) + " recorded, " + (last.installed || 0) + " installed."));
     if (!D.scans) { out.push(D.error ? errorBox("Could not load the scans: " + D.error, loadDiscovery) : h("div", { class: "card" }, skeleton(4))); return; }
     if (D.error) out.push(staleBox("The last refresh failed: " + D.error));
     if (!D.scans.length) {
       out.push(h("div", { class: "card" }, emptyState({ icon: "scan", title: "No scans yet", text: "A scan ranks candidate models against this device's memory. It changes nothing.",
-        actions: [btn("Scan sources", startScan, { cls: "primary", icon: "scan" })] })));
+        actions: [btn("Scan sources", startScan, { cls: "sm", icon: "scan" })] })));
       return;
     }
     D.scans.forEach(function (scan, i) {
       if (i === 0) { const c = card(scanTitle(scan)); c.body.className = "card-body"; put(c.body, scanBody(scan)); out.push(c); }
       else out.push(details("scan-" + idOf(scan.id), scanTitle(scan), function () { return scanBody(scan); }));
     });
+  }
+
+  // ==== 475-findmodel.js ============================================
+  // ============================================================ "Find a model"
+  // One dialog, two ways in: a name that is known already, or a description of the task that the model on the Spark
+  // reads (discovery/advisor.py). Both end at "Evaluate…", the way every candidate takes.
+  let fm = null;                     // the open dialog: {d, box, view: "choose" | "name" | "need", edit}
+  const FM_TASK = { name: "discovery-by-name", need: "discovery-by-need" };
+  const FM_STEPS = [["reading", "Reading your description"], ["searching", "Searching for models"], ["researching", "Reading model cards, tests and papers"], ["weighing", "Weighing the evidence"], ["choosing", "Choosing for this Spark"]];
+  // How well a model's ability for one requirement is documented (discovery/advisor.py). Never shown stronger than it is.
+  const FM_LEVELS = { proven: ["ok", "Proven", "Measured in a published test"], stated: ["info", "Stated", "Published, but no test shows it does better than others"], inferred: ["neutral", "Inferred", "Only something nearby suggests it"],
+    weak: ["warn", "Weak", "Published evidence speaks against it"], unknown: ["neutral", "Unknown", "Nothing published was found"] };
+  const FM_EXAMPLES = ["Read scanned invoices and list the amounts", "Answer customer questions quickly", "Write and fix Python code"];
+  function fmBusy(view) { return taskRunning(FM_TASK[view]) || !!state.disc[view === "name" ? "addBusy" : "needBusy"]; }
+  function fmDone(view) { state.disc[view === "name" ? "addBusy" : "needBusy"] = false; }
+  function fmOn() { return !!(fm && fm.d.el.isConnected); }
+  function fmHasNeed() { return !!(state.system && state.system.features && state.system.features.find_model); }
+  function fmOpen(view) {
+    if (!view) view = fmBusy("need") ? "need" : fmBusy("name") ? "name" : "choose";
+    if (fmOn()) { fm.view = view; fmDraw(true); return; }
+    const box = h("div", { class: "fm", id: "fm-body" });
+    const d = openDialog({ title: "Find a model", cls: "fm-dlg", body: [box], foot: false, onClose: function () { fm = null; } });
+    fm = { d: d, box: box, view: view, edit: false };
+    fmDraw(true);
+  }
+  function fmShow(view) { fm.view = view; fm.edit = false; state.disc.addError = null; state.disc.needError = null; fmDraw(true); }
+  // A change on the Spark redraws the dialog only when it is about its search: nobody loses their place while typing.
+  function fmFollow() { if (fmOn() && (fm.waited || fmBusy(fm.view === "name" ? "name" : "need"))) fmDraw(false); }
+  function fmDraw(enter) {
+    if (!fmOn()) return;
+    fm.waited = fm.view !== "choose" && fmBusy(fm.view);
+    const head = fm.d.el.querySelector(".dlg-head h2");
+    if (head) head.textContent = fm.view === "name" ? "Search by model name" : fm.view === "need" ? "Describe your use case" : "Find a model";
+    keepFocus(function () { swap(fm.box, fm.view === "name" ? fmName() : fm.view === "need" ? fmNeed() : fmChoose()); });
+    if (enter) focusLater(document.getElementById(fm.view === "name" ? "fm-name" : fm.view === "need" ? "fm-need" : "fm-by-name") || document.getElementById("fm-back"));
+  }
+  function fmBack() { return linkBtn("fm-back", [icon("arrow-right", "sm flip"), "Find a model"], function () { fmShow("choose"); }, { class: "linkbtn quiet sw-back" }); }
+  function fmChoose() {
+    const way = function (id, view, name, title, text, off) {
+      const b = h("button", { type: "button", class: "fm-way", id: id, "aria-disabled": off ? "true" : null }, icon(name), h("span", { class: "stack g1" }, h("strong", null, title), h("span", { class: "small muted" }, text)), icon("chev-right", "sm"));
+      b.addEventListener("click", function () { if (!off) fmShow(view); });
+      return b;
+    };
+    const old = !!state.system && !fmHasNeed();
+    return [way("fm-by-name", "name", "search", "Search by model name", "You know which model you want."),
+      way("fm-by-need", "need", "bot", "Describe your use case", old ? "Update this Spark to use this." : "Get recommendations for your task.", old)];
+  }
+  // ---- by name
+  function fmName() {
+    const D = state.disc, busy = fmBusy("name"), out = [fmBack()];
+    const input = h("input", { type: "text", id: "fm-name", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "120", placeholder: "DeepSeek-V4.1-Flash", "aria-label": "Model name", "aria-describedby": "fm-name-msg" });
+    input.value = D.addName || "";
+    input.addEventListener("input", function () { D.addName = input.value; });
+    const go2 = btn(busy ? "Searching…" : "Search", null, { type: "submit", cls: "primary", id: "fm-name-go" });
+    lock(go2, busy);
+    const form = h("form", { class: "stack g2", novalidate: true }, h("div", { class: "row nowrap fm-row" }, input, go2), h("p", { class: "form-msg", id: "fm-name-msg", role: "alert" }, D.addError || ""));
+    form.addEventListener("submit", function (ev) { ev.preventDefault(); addByName(input.value); });
+    out.push(form);
+    const r = D.lastAdd, b = r && r.by_name, list = r && Array.isArray(r.shortlist) ? r.shortlist : [];
+    if (busy) out.push(loading("Looking up “" + (D.addFor || D.addName || "the name") + "”…"));
+    else if (b && b.status !== "found") out.push(fmNoMatch(b));
+    else if (b) {
+      out.push(h("p", { class: "small muted", role: "status" }, String(b.message || "")), fmClose(b));
+      out.push(h("ul", { class: "fm-list plain" }, list.slice(0, 6).map(function (c) {
+        return h("li", null, h("div", { class: "cell-main grow" }, h("span", { class: "cell-title break" }, String(c.model_id)),
+            h("span", { class: "cell-sub factline" }, fmPublisher(c), h("span", null, funit(c.size_gb, "GB", 1)), h("span", null, c.license ? String(c.license) : "no license stated"))),
+          fmStanding(c), fmEval(c, false));
+      })));
+      if (list.length > 6) out.push(linkBtn("fm-all", "Show all " + list.length, function () { fm.d.close(); ui.disc.tab = "scans"; renderDiscovery(); }));
+    }
+    return out;
+  }
+  // Where a model stands on this Spark (discovery/provenance.py); a Spark with an older version only says whether it fits.
+  function fmStanding(c) {
+    const s = c.standing;
+    if (s && s.word) return stTip(s.kind || "neutral", String(s.word), s.note || null);
+    return c.fits_128gb ? st("ok", "Fits") : st("bad", "Does not fit", Array.isArray(c.blocking) ? c.blocking.join("\n") : null);
+  }
+  function fmPublisher(c) {
+    const p = (c.assessment || {}).publisher;
+    if ((c.assessment || {}).site) return h("span", null, String(c.assessment.site));
+    return p ? h("span", { class: "tipped", tabindex: "0", "data-tip": String(p.why || "") }, statusOf("trust", c.publisher_trust).label) : null;
+  }
+  function fmClose(b) {
+    const tries = Array.isArray(b.suggestions) ? b.suggestions.map(String) : [];
+    return tries.length ? h("div", { class: "row wrap suggest-row" }, h("span", { class: "small" }, "Close matches:"), tries.map(function (id) { return btn(id, function () { addByName(id); }, { cls: "sm" }); })) : null;
+  }
+  function fmNoMatch(b) {
+    const news = Array.isArray(b.announced) ? b.announced : [];
+    return callout(b.status === "unreachable" ? "bad" : b.status === "announced" ? "info" : "warn", [
+      h("p", { role: "status" }, h("strong", null, b.status === "unreachable" ? "The search could not be done. " : b.status === "announced" ? "Not available. " : "No match. "), String(b.message || "")),
+      news.map(function (a) { return h("p", { class: "small" }, String(a.title), " ", evalAddress(a.url)); }), fmClose(b)]);
+  }
+  async function addByName(raw) {
+    const D = state.disc, name = String(raw || "").replace(/\s+/g, " ").trim();
+    if (fmBusy("name")) return;
+    D.addName = name;
+    if (!name) { D.addError = "Enter the name of a model."; fmDraw(true); return; }
+    D.addBusy = true; D.addError = null; D.lastAdd = null; D.addFor = name;
+    fmDraw(false);
+    await fmStart("name", "/api/discovery/add", { name: name, dry_run: true });
+  }
+  // ---- by need
+  function fmNeed() {
+    const D = state.disc, busy = fmBusy("need"), b = D.lastNeed && D.lastNeed.by_need, out = [fmBack()];
+    if (busy) {
+      const step = (tasks.seen.get(FM_TASK.need) || {}).step, waits = step === "waiting", now = FM_STEPS.findIndex(function (s) { return s[0] === step; });
+      const at = now < 0 ? Math.max(0, fm.at || 0) : now;           // "waiting" keeps the step it interrupts
+      fm.at = at;
+      out.push(D.needFor ? h("p", { class: "fm-said" }, D.needFor) : null);
+      out.push(h("ol", { class: "gw-steps plain", role: "status" }, FM_STEPS.map(function (s, i) {
+        return h("li", { class: i < at ? "done" : i === at ? "current" : null, "aria-current": i === at ? "step" : null }, icon(i < at ? "check" : i === at ? "st-running" : "dot", i === at ? "spin" : null), h("span", null, s[1] + (waits && i === at ? " (waiting for the source)" : "")));
+      })));
+      return out;
+    }
+    const found = b && (b.status === "found" || b.status === "closest");
+    if (found && !fm.edit) {
+      out.push(h("div", { class: "row nowrap fm-asked" }, h("p", { class: "fm-said grow" }, String(b.query)), linkBtn("fm-edit", "Change", function () { fm.edit = true; D.needText = String(b.query); fmDraw(true); })));
+      return out.concat(needResults(D.lastNeed, true));
+    }
+    const box = h("textarea", { id: "fm-need", rows: "4", maxlength: "1000", placeholder: "What should the model do?", "aria-label": "What should the model do?", "aria-describedby": "fm-need-hint fm-need-msg" });
+    box.value = D.needText || "";
+    box.addEventListener("input", function () { D.needText = box.value; });
+    const form = h("form", { class: "stack g3", novalidate: true }, box,
+      box.value ? null : h("div", { class: "row wrap fm-examples" }, FM_EXAMPLES.map(function (t) { return btn(t, function () { D.needText = t; fmDraw(true); }, { cls: "sm ghost" }); })),
+      h("p", { class: "form-msg", id: "fm-need-msg", role: "alert" }, D.needError || ""),
+      h("div", { class: "row fm-go" }, h("span", { class: "field-hint grow", id: "fm-need-hint" }, h("span", { class: "tipped", tabindex: "0", "data-tip": "Only general words such as \u201carabic\u201d or \u201clegal\u201d are searched for. The result lists them." }, "Your description stays on this Spark.")), btn("Recommend models", null, { type: "submit", cls: "primary", id: "fm-need-go" })));
+    form.addEventListener("submit", function (ev) { ev.preventDefault(); findByNeed(box.value); });
+    box.addEventListener("keydown", function (ev) { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) { ev.preventDefault(); findByNeed(box.value); } });
+    if (b && !found && !D.needError) out.push(callout(b.status === "unreachable" ? "bad" : "warn", h("p", { role: "status" }, String(b.message))));
+    out.push(form);
+    return out;
+  }
+  async function findByNeed(raw) {
+    const D = state.disc, need = String(raw || "").replace(/\s+/g, " ").trim();
+    if (fmBusy("need")) return;
+    D.needText = need;
+    if (need.length < 8) { D.needError = "Describe in a few words what the model should do."; fmDraw(true); return; }
+    D.needBusy = true; D.needError = null; D.lastNeed = null; D.needFor = need;
+    if (fmOn()) fm.edit = false;
+    fmDraw(true);
+    await fmStart("need", "/api/discovery/recommend", { need: need });
+  }
+  async function fmStart(view, path, body) {
+    const D = state.disc, by = view === "name";
+    let refused = false, following = false;                 // busy lasts until the result is here (settleTask), so the form does not flash in between
+    try {
+      const r = (await api(path, { method: "POST", body: body })) || {};
+      if (!r.started) { D[by ? "addFor" : "needFor"] = null; notify("info", "A search is already running; this page is following it."); }
+      if (r.task) { following = true; noteTaskStarted(String(r.task)); }
+    } catch (err) {
+      if (!isAuth(err)) {
+        refused = true;
+        D[by ? "addError" : "needError"] = err.status === 404 || err.status === 405 ? "This Spark runs an earlier version. Update it in Software updates." : err.status === 400 ? String(err.message) : "The search could not be started: " + errText(err);
+      }
+    }
+    if (!following) fmDone(view);
+    renderFind();
+    fmDraw(refused);
+  }
+  // The recommendations: in the dialog, and again in the list of earlier searches.
+  function needResults(r, inDialog) {
+    const b = r.by_need || {}, list = Array.isArray(r.shortlist) ? r.shortlist : [], und = Array.isArray(b.understood) ? b.understood.map(String) : [];
+    const first = list.findIndex(function (c) { const el = evalCell(c); return !!el && el.classList.contains("btn"); });       // the one filled button
+    const n = b.read_up_on || {}, sent = Array.isArray(b.sent) ? b.sent.map(String) : [], also = Array.isArray(b.also) ? b.also : [];
+    const basis = isNum(n.models) && n.models ? [n.models.toLocaleString("en-US") + " models searched", plural(n.cards || 0, "model card") + ", " + plural(n.tests || 0, "relevant test") + " and " + plural(n.papers || 0, "paper") + " read",
+      sent.length ? "Searched for: " + sent.join(", ") : "", b.read_by ? "Read by " + shortModel(b.read_by) + " on this Spark" : ""].filter(Boolean).join(". ") + "." : null;
+    return [b.status === "closest" ? callout("warn", h("p", { role: "status" }, String(b.message || ""))) : null,
+      und.length ? h("p", { class: "xs muted" }, h("span", { class: basis ? "tipped" : null, tabindex: basis ? "0" : null, "data-tip": basis }, "Looked for: " + und.join(" · "))) : null,
+      b.read_by ? null : h("p", { class: "xs muted" }, "No model is loaded, so keywords were matched instead."),
+      h("ul", { class: "fm-picks plain" }, list.map(function (c, i) { return needPick(c, i === first, inDialog, idOf(String(r.id || "now"))); })),
+      (Array.isArray(b.unreleased) ? b.unreleased : []).length ? h("p", { class: "small muted" }, "Announced, no weights to download: ", b.unreleased.map(function (a, i) {
+        return [i ? ", " : "", h("span", { class: "tipped", tabindex: "0", "data-tip": String(a.fullname) + ", " + String(a.date) + "\n" + String(a.url).replace("https://", "") }, String(a.name))]; })) : null,
+      also.length ? details("also-" + idOf(String(r.id || "now")), "Also considered", function () {
+        return h("ul", { class: "fm-also plain" }, also.map(function (a) { return h("li", null, h("span", { class: "break" }, String(a.model_id)), h("span", { class: "xs muted" }, Object.keys(a.levels || {}).map(function (k) {
+          return k + ": " + (own(FM_LEVELS, a.levels[k]) || ["", "Unknown"])[1].toLowerCase(); }).join(" · "))); }));
+      }, false) : null];
+  }
+  function fmLevel(x) { return own(FM_LEVELS, String(x.level)) || FM_LEVELS.unknown; }
+  function fmEvidence(list) {
+    return h("ul", { class: "fm-evidence plain" }, list.map(function (x) {
+      const l = fmLevel(x);
+      return h("li", null, stTip(l[0], String(x.name) + ": " + l[1].toLowerCase() + (x.level === "proven" && x.independent === false ? " by its publisher" : ""), x.level === "unknown" ? l[2] + "." : l[2] + ": " + String(x.text || "") + (x.source && x.source !== "model card" ? " (" + String(x.source) + ")" : "") + "."));
+    }));
+  }
+  function needPick(c, first, inDialog, key) {
+    const s = c.speed || {}, d = c.deployment || {}, m = c.memory || {};
+    const about = isNum(s.tokens_per_second) ? (s.measured ? "" : "About ") + s.tokens_per_second + " tokens/s, " + String(s.basis || "") + "." : null;
+    return h("li", { class: "fm-pick" },
+      h("div", { class: "fm-pick-head" }, h("h3", { class: "break" }, shortModel(String(c.model_id))), stTip(d.kind || "neutral", String(d.word || ""), d.note || null)),
+      Array.isArray(c.evidence) && c.evidence.length ? fmEvidence(c.evidence) : null,
+      h("p", null, String(c.why_this || "")),
+      c.watch ? h("p", { class: "small fm-watch" }, icon("st-warn", "sm"), h("span", null, String(c.watch))) : null,
+      h("div", { class: "fm-pick-foot" },
+        h("div", { class: "factline" }, stTip("ok", "Fits", isNum(m.required_total_gb) ? "Uses up to " + fnum(m.required_total_gb, 0) + " of " + fnum(m.device_gb, 0) + " GiB of memory while it runs." : null),
+          h("span", { class: "tipped", tabindex: "0", "data-tip": about }, String(s.word || "?") + " speed"), h("span", null, funit(c.size_gb, "GB", 0)), h("span", null, String(c.license || "no license stated"))),
+        inDialog ? fmEval(c, first) : evalCell(c)),
+      details("pick-" + key + "-" + idOf(String(c.model_id)), "Details", function () {
+        const proof = (Array.isArray(c.evidence) ? c.evidence : []).map(function (x) {
+          const from = /^https:\/\/(huggingface\.co|modelscope\.cn)\//.test(String(x.url || "")) ? String(x.url).replace("https://", "") : "";
+          return [String(x.name), h("span", { class: "stack g1" }, h("span", null, fmLevel(x)[1] + (x.text ? ": " + String(x.text) : "")),
+            x.source || from ? h("span", { class: "xs muted break" }, [x.source ? String(x.source) : null, isNum(x.tests) && x.tests > 1 ? x.tests + " tests in all" : null, from || null].filter(Boolean).join(" · ")) : null)];
+        });
+        return kv([["Model", String(c.model_id)]].concat(proof, [ ["Publisher", statusEl("trust", c.publisher_trust, ((c.assessment || {}).publisher || {}).why || null)], ["Source", String(c.origin || "?")],
+          ["Can do", [c.pictures ? "pictures" : null, c.tools ? "tools" : null, c.thinking ? "reasoning" : null].filter(Boolean).join(", ") || "text"],
+          ["Context", isNum(c.context_tokens) ? c.context_tokens.toLocaleString("en-US") + " tokens" : "not stated"],
+          ["To review", Array.isArray(c.approvals_needed) && c.approvals_needed.length ? c.approvals_needed.map(String).join(", ") : "nothing"],
+          ["Revision", c.revision ? hashEl(c.revision, 10) : "unknown"]]));
+      }, false));
+  }
+  // "Evaluate…" from the dialog: the dialog makes way for the evaluation on the page.
+  function fmEval(c, first) {
+    const id = String(c.model_id), el = evalCell(c);
+    if (!el || el.tagName !== "BUTTON") return el || h("span");
+    if (el.classList.contains("linkbtn")) return linkBtn(null, "Open in registry", function () { fm.d.close(); go("models", id); });
+    return btn("Evaluate…", function () { fm.d.close(); evalPrepare(id); }, { cls: first ? "primary sm" : "sm", icon: "play", id: "fm-eval-" + idOf(id), aria: "Evaluate " + id });
+  }
+  // The page's one filled button. While a search runs with the dialog closed, it says so and leads back to it.
+  function renderFind() {
+    const U = ui.disc;
+    if (!U) return;
+    const busy = fmBusy("name") || fmBusy("need");
+    const b = btn(busy ? "Finding…" : "Find a model", function () { fmOpen(); }, { cls: "primary", icon: busy ? "st-running" : "search", id: "find-model" });
+    if (busy) b.querySelector(".ic").classList.add("spin");
+    swap(U.findHost, [b]);
   }
 
   // ==== 48-approvals.js =============================================

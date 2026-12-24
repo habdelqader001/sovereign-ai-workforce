@@ -12,6 +12,7 @@ import pytest
 
 from asaw import db
 from asaw.cookbooks.fetch import FetchResult
+from asaw.discovery import hub as scout_hub
 from asaw.discovery import scout
 from asaw.model_registry import registry
 from asaw.orchestrator import workflow
@@ -175,7 +176,25 @@ class CannedFetcher:
         for key, data in self.pages.items():
             if key in url:
                 return data, FetchResult(url=url, ok=True, status_code=200)
-        return None, FetchResult(url=url, ok=False, error="HTTP 404")
+        return None, FetchResult(url=url, ok=False, status_code=404, error="HTTP 404")
+
+    def get(self, url, use_cache=False):
+        import json
+        data, res = self.get_json(url)
+        res.content = json.dumps(data).encode() if res.ok else b""
+        return res
+
+    def recent(self, url, age):
+        return None
+
+    def forget(self, age, room):
+        pass
+
+    def _cache_paths(self, url):
+        import tempfile
+        from pathlib import Path
+        folder = Path(tempfile.mkdtemp())
+        return folder / "a.bin", folder / "a.json"
 
 
 def hub(model_id, size_gb, license_="apache-2.0", tags=(), gated=False):
@@ -194,7 +213,10 @@ def test_scan_ranks_candidates_and_never_installs(monkeypatch):
     pages = {
         "api.github.com/repos": {"sha": "c" * 40},
         "catalog.json": {"models": [{"id": "m", "recipes": [recipe, risky]}]},
-        "api/models?author=": [],
+        "models?pipeline_tag=text-generation": [{"id": m, "tags": [], "createdAt": "2099-01-01T00:00:00.000Z"} for m in ("new-lab/Fresh-20B", "nobody/Fresh-20B-copy")],
+        "models?pipeline_tag=image": [],
+        "organizations/new-lab/": {"fullname": "New Lab", "isVerified": True, "numFollowers": 9},
+        "api/models/new-lab/Fresh-20B": hub("new-lab/Fresh-20B", 20),
         "api/models/nvidia/Qwen3.8-27B-NVFP4": hub("nvidia/Qwen3.8-27B-NVFP4", 22),
         "api/models/nvidia/NVIDIA-Nemotron-3.5-Bolt": hub("nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB", 24, "other", ["custom_code"]),
         "api/models/nvidia/Qwen3.8-Flash-Next": hub("nvidia/Qwen3.8-Flash-Next-FP4-Local", 102, "other"),
@@ -203,6 +225,7 @@ def test_scan_ranks_candidates_and_never_installs(monkeypatch):
     }
     fetcher = CannedFetcher(pages)
     monkeypatch.setattr(scout, "Fetcher", lambda: fetcher)
+    monkeypatch.setattr(scout_hub, "Fetcher", lambda **k: fetcher)
     monkeypatch.setattr(scout.resources, "meminfo", lambda: {"MemTotal": 121.7, "MemAvailable": 117.0})
     result = scout.scan(dry_run=True)
     rows = {r["model_id"]: r for r in result["shortlist"]}
@@ -213,6 +236,8 @@ def test_scan_ranks_candidates_and_never_installs(monkeypatch):
     bolt = " ".join(rows["nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB"]["approvals_needed"])
     assert "container eugr/spark-vllm" in bolt and "trust_remote_code" in bolt
     assert any("publisher review" in a for a in rows["prism-ml/Ternary-Bonsai-2.5-27B-GGUF"]["approvals_needed"])
+    assert rows["new-lab/Fresh-20B"]["publisher_trust"] == "verified"             # new, from a publisher that is on no list
+    assert "nobody/Fresh-20B-copy" not in rows                                    # a scan takes up what is new from publishers that are known
     assert all("huggingface.co/api" in u or "github" in u for u in fetcher.seen)   # metadata only, no weights or images
     assert not any(u.endswith((".safetensors", ".gguf")) or "/resolve/" in u for u in fetcher.seen)
 
@@ -220,240 +245,6 @@ def test_scan_ranks_candidates_and_never_installs(monkeypatch):
     states = {m["model_id"]: m["state"] for m in registry.list_models()}
     assert states and set(states.values()) == {"discovered"}                      # recorded, never promoted
 
-
-
-# -- a model added by name --------------------------------------------------------
-def files(*sized, sha="b"):
-    return {"sha": sha * 40, "lastModified": "2026-11-01T00:00:00.000Z", "downloads": 9000, "likes": 3, "gated": False,
-            "pipeline_tag": "text-generation", "library_name": "transformers", "tags": [], "cardData": {"license": "mit"},
-            "siblings": [{"rfilename": name, "size": int(gb * 1e9)} for name, gb in sized]}
-
-
-class MadeUpHub:
-    """Stands in for the Hub and the recipe catalog: one model family in several versions, under trusted publishers
-    and others. Its search works like the Hub's own: no notice is taken of capital letters, dashes or spaces."""
-    max_bytes = 10**7
-    MODELS = {
-        "deepseek-ai/DeepSeek-V4.1-Flash": files(("model-00001-of-00002.safetensors", 30), ("model-00002-of-00002.safetensors", 30)),
-        "deepseek-ai/DeepSeek-V4.1-Flash-Base": files(("model.safetensors", 140)),
-        "deepseek-ai/DeepSeek-V4.1-Pro-480B": files(("model.safetensors", 500)),
-        "deepseek-ai/deepseek-coder-9": files(("model.safetensors", 9)),
-        "nvidia/DeepSeek-V4.1-Flash-NVFP4": files(("model.safetensors", 31)),
-        "unsloth/DeepSeek-V4.1-Flash-GGUF": files(("DeepSeek-V4.1-Flash-Q4_K_M.gguf", 18), ("UD-Q8_0/DeepSeek-V4.1-Flash-UD-Q8_0-00001-of-00002.gguf", 16),
-                                                  ("UD-Q8_0/DeepSeek-V4.1-Flash-UD-Q8_0-00002-of-00002.gguf", 16), ("DeepSeek-V4.1-Flash-F16.gguf", 130),
-                                                  ("mmproj-F16.gguf", 1), ("imatrix_unsloth.gguf", 0.01), ("DeepSeek-V4.1-Flash-imatrix.gguf", 0.01),
-                                                  ("MTP/mtp-DeepSeek-V4.1-Flash-Q4_0.gguf", 1.4), ("dspark/dspark-DeepSeek-V4.1-Flash-BF16.gguf", 8.5),
-                                                  ("README.md", 0.00001)),
-        "someone-else/DeepSeek-V4.1-Flash-GGUF": files(("x.gguf", 20)),
-        "random-user/DeepSek-V4.1-Flash-merge": files(("model.safetensors", 60)),
-    }
-
-    def __init__(self, answers=True):
-        self.seen = []
-        self.answers = answers
-
-    def get_json(self, url, use_cache=False):
-        from urllib.parse import parse_qs, urlsplit
-        self.seen.append(url)
-        parts = urlsplit(url)
-        ok, gone = FetchResult(url=url, ok=True, status_code=200), FetchResult(url=url, ok=False, error="HTTP 404")
-        if not self.answers:
-            return None, FetchResult(url=url, ok=False, error="ConnectError: no route")
-        if parts.netloc == "api.github.com":
-            return {"sha": "c" * 40}, ok
-        if parts.path.endswith("catalog.json"):
-            here = {"id": "r-flash", "hardware": "dgx-spark", "backend": "vllm", "min_vidmem_gb": 128, "status": "optimized",
-                    "checkpoint": {"target_label": "nvidia/DeepSeek-V4.1-Flash-NVFP4"},
-                    "runtime": {"image": "nvcr.io/nvidia/vllm:26.10.pre1-py3"}, "serve": {"command": "vllm serve x --gpu-memory-utilization 0.60"}}
-            elsewhere = {"id": "r-other", "hardware": "rtx-pro-6000", "backend": "vllm", "checkpoint": {"target_label": "deepseek-ai/DeepSeek-V4.1-Flash"},
-                         "runtime": {"image": "nvcr.io/nvidia/vllm:26.10.pre1-py3"}, "serve": {"command": "vllm serve y"}}
-            one_file = {"id": "r-gguf", "hardware": "dgx-spark", "backend": "llamacpp", "min_vidmem_gb": 128, "status": "validated",
-                        "checkpoint": {"target_label": "unsloth/DeepSeek-V4.1-Flash-GGUF/DeepSeek-V4.1-Flash-Q4_K_M.gguf"},
-                        "runtime": {"image": "ghcr.io/ggml-org/llama.cpp:server"}, "serve": {"command": "llama-server -m x"}}
-            return {"models": [{"id": "m", "recipes": [here, elsewhere, one_file]}]}, ok
-        if parts.path == "/api/models":
-            q = {k: v[0] for k, v in parse_qs(parts.query).items()}
-            if "search" not in q:                                    # the scan's question: recent releases of a publisher
-                return [], ok
-            want = scout.name_key(q["search"])
-            hits = [mid for mid in self.MODELS if want in scout.name_key(mid.split("/")[1]) and ("author" not in q or mid.lower().startswith(q["author"].lower() + "/"))]
-            return [{"id": mid, "pipeline_tag": "text-generation"} for mid in hits[: int(q.get("limit", 100))]], ok
-        if parts.path.startswith("/api/models/"):
-            info = self.MODELS.get(parts.path[len("/api/models/"):])
-            return (dict(info, id=parts.path[len("/api/models/"):]), ok) if info else (None, gone)
-        return None, gone
-
-
-@pytest.fixture
-def by_name(monkeypatch):
-    fetcher = MadeUpHub()
-    monkeypatch.setattr(scout, "Fetcher", lambda: fetcher)
-    monkeypatch.setattr(scout.resources, "meminfo", lambda: {"MemTotal": 121.7, "MemAvailable": 117.0})
-    return fetcher
-
-
-def test_a_model_added_by_name_is_found_whatever_the_capitals_dashes_and_spaces(by_name):
-    versions = ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash-Base", "nvidia/DeepSeek-V4.1-Flash-NVFP4", "unsloth/DeepSeek-V4.1-Flash-GGUF"]
-    for typed in ("DeepSeek-V4.1-Flash", "deepseek v4.1 flash", "DEEPSEEK_V4.1_FLASH", "  DeepSeek V4.1-Flash  ", "deepseekv4.1flash"):
-        result = scout.lookup(typed)
-        assert sorted(r["model_id"] for r in result["shortlist"]) == versions, typed
-        assert result["by_name"]["status"] == "found" and result["by_name"]["query"] == typed.strip()
-    rows = {r["model_id"]: r for r in result["shortlist"]}
-    info = result["by_name"]
-    assert (info["evaluated"], info["fit"], info["do_not_fit"], info["suggestions"], info["not_evaluated"]) == (4, 3, 1, [], [])
-    assert info["outside_trusted_list"] == ["someone-else/DeepSeek-V4.1-Flash-GGUF"]            # exists under a publisher that is not trusted: named, not evaluated
-    assert "4 versions" in info["message"] and "3 fit this Spark's memory, 1 does not" in info["message"]
-    # every version is there with its own answer, and the one that is too large is marked, not left out
-    base = rows["deepseek-ai/DeepSeek-V4.1-Flash-Base"]
-    assert base["fits_128gb"] is False and any("but the device has 121.7 GiB" in reason for reason in base["blocking"])
-    assert any(w.startswith("does not fit") for w in base["why"]) and base["memory"]["device_gb"] == 121.7 and base["memory"]["headroom_gb"] < 0
-    assert all(rows[m]["fits_128gb"] or rows[m].get("fits_some_packing") for m in versions if m != base["model_id"])
-    assert result["shortlist"][0]["model_id"] == "nvidia/DeepSeek-V4.1-Flash-NVFP4"            # ranked as a scan ranks: the recipe for this device first
-    assert rows["nvidia/DeepSeek-V4.1-Flash-NVFP4"]["recipe_image"] == "nvcr.io/nvidia/vllm:26.10.pre1-py3"
-    assert rows["deepseek-ai/DeepSeek-V4.1-Flash"]["recipe_image"] is None                      # the catalog names it, but for other hardware
-    # what kind of version each one is
-    assert rows["deepseek-ai/DeepSeek-V4.1-Flash"]["version"] == ["original weights"]
-    assert rows["deepseek-ai/DeepSeek-V4.1-Flash-Base"]["version"] == ["base (not tuned for chat)", "original weights"]
-    assert rows["nvidia/DeepSeek-V4.1-Flash-NVFP4"]["version"] == ["NVFP4 quantization"]
-    assert rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["version"] == ["GGUF files (llama.cpp)"]
-    # where each was found: the same three sources as the scan
-    assert rows["nvidia/DeepSeek-V4.1-Flash-NVFP4"]["origin"] == "NVIDIA DGX Spark recipe catalog"
-    assert rows["deepseek-ai/DeepSeek-V4.1-Flash"]["origin"] == "NVIDIA recipe catalog (no recipe for this hardware)"
-    assert rows["deepseek-ai/DeepSeek-V4.1-Flash-Base"]["origin"] == "trusted publisher deepseek-ai on the Hugging Face Hub"
-    assert rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["publisher_trust"] == "third_party"
-    assert not any("/DeepSeek-V4.1-Flash-Q4_K_M.gguf?blobs" in u for u in by_name.seen)          # a file the catalog names is not taken for a repository
-    assert any("publisher review" in a for a in rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["approvals_needed"])
-    assert all(r["added_by_name"] for r in result["shortlist"])
-    # the packings of a GGUF repository are versions too: each is listed with its own fit, a split one counts once
-    packs = {p["label"]: p for p in rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["packings"]}
-    assert sorted(packs) == ["F16", "Q4_K_M", "UD-Q8_0"]                                        # not the projector, the matrices, the draft or the prediction head
-    assert (packs["UD-Q8_0"]["size_gb"], packs["UD-Q8_0"]["parts"], packs["UD-Q8_0"]["fits"]) == (32.0, 2, True)
-    assert packs["Q4_K_M"]["fits"] is True and packs["F16"]["fits"] is False and "121.7 GiB" in packs["F16"]["reasons"][0]
-    assert packs["Q4_K_M"].get("recipe") is True and "recipe" not in packs["F16"]                # the catalog's recipe names this one packing
-    assert rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["recipe_image"] == "ghcr.io/ggml-org/llama.cpp:server"
-    assert rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]["origin"] == "NVIDIA DGX Spark recipe catalog"
-    gguf = rows["unsloth/DeepSeek-V4.1-Flash-GGUF"]
-    assert gguf["fits_some_packing"] is True and "2 of 3 packings fit; the largest does not" in gguf["why"] and not any(w.startswith("does not fit") for w in gguf["why"])
-    # nothing was installed, recorded or downloaded; what was asked for is public metadata
-    assert result["installed"] == 0 and result["recorded_as_discovered"] == 0 and registry.list_models() == []
-    assert all("huggingface.co/api" in u or "github" in u for u in by_name.seen)
-    assert not any(u.endswith((".safetensors", ".gguf")) or "/resolve/" in u for u in by_name.seen)
-    assert not any("/api/models/someone-else/" in u for u in by_name.seen)                      # a publisher that is not on the list is not evaluated
-    assert not any("sort=lastModified" in u for u in by_name.seen)                              # and it is not a scan in disguise
-    stored = db.query("SELECT params, results FROM discovery_scans ORDER BY id DESC LIMIT 1")[0]
-    assert db.loads(stored["params"], {}) == {"query": "deepseekv4.1flash", "by_name": True}
-    assert db.loads(stored["results"], {})["by_name"]["evaluated"] == 4
-
-
-def test_one_version_is_evaluated_alone_and_a_publisher_can_be_named(by_name):
-    one = scout.lookup("DeepSeek-V4.1-Flash-NVFP4")
-    assert [r["model_id"] for r in one["shortlist"]] == ["nvidia/DeepSeek-V4.1-Flash-NVFP4"]
-    assert one["by_name"]["message"] == 'One version of "DeepSeek-V4.1-Flash-NVFP4" found and evaluated: nvidia/DeepSeek-V4.1-Flash-NVFP4. It fits this Spark\'s memory.'
-    theirs = scout.lookup("deepseek-ai/deepseek v4.1 flash")
-    assert sorted(r["model_id"] for r in theirs["shortlist"]) == ["deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash-Base"]
-    pasted = scout.lookup("https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-Base/tree/main")
-    assert [r["model_id"] for r in pasted["shortlist"]] == ["deepseek-ai/DeepSeek-V4.1-Flash-Base"]
-    assert "It does not fit this Spark's memory" in pasted["by_name"]["message"]
-    listed = scout.lookup("Qwen3.8-27B-NVFP4")                                                   # in the configured shortlist: no publisher search needed to find it
-    assert listed["by_name"]["matched"] == 1 and listed["by_name"]["not_evaluated"][0]["model_id"] == "nvidia/Qwen3.8-27B-NVFP4"
-    assert "could not be read from the Hugging Face Hub" in listed["by_name"]["not_evaluated"][0]["why"]   # ...and one that cannot be described is said, not dropped
-    assert any("1 matching version was not evaluated" in note for note in listed["notes"])
-
-
-def test_a_name_that_matches_nothing_says_so_and_names_what_comes_close(by_name):
-    result = scout.lookup("DeepSek-V4.1-Flash")                                                  # a slip of the keyboard
-    info = result["by_name"]
-    assert (info["status"], result["shortlist"], result["candidates"]) == ("none", [], 0)
-    assert info["message"].startswith('Nothing in the sources matches "DeepSek-V4.1-Flash". Looked in the configured shortlist, NVIDIA\'s recipe catalog and')
-    assert "trusted publishers on the Hugging Face Hub" in info["message"]
-    assert "deepseek-ai/DeepSeek-V4.1-Flash" in info["suggestions"] and "nvidia/DeepSeek-V4.1-Flash-NVFP4" in info["suggestions"]
-    assert all("DeepSeek-V4.1" in s for s in info["suggestions"]) and len(info["suggestions"]) <= 6
-    assert info["outside_trusted_list"] == ["random-user/DeepSek-V4.1-Flash-merge"]                # exists under a publisher that is not trusted: said, not evaluated
-    assert not any("?blobs=true" in u for u in by_name.seen)                                     # nothing was described: no fallback to other models
-    assert not any("sort=lastModified" in u for u in by_name.seen)                               # and no full scan instead
-    assert registry.list_models() == []
-    assert db.loads(db.query("SELECT results FROM discovery_scans ORDER BY id DESC LIMIT 1")[0]["results"], {})["by_name"]["status"] == "none"
-    # a publisher that is not on the trusted list is not asked for
-    foreign = scout.lookup("random-user/DeepSek-V4.1-Flash-merge")
-    assert foreign["by_name"]["status"] == "none" and "random-user (which is not on the trusted publishers list" in foreign["by_name"]["message"]
-    assert foreign["by_name"]["outside_trusted_list"] == ["random-user/DeepSek-V4.1-Flash-merge"] and foreign["shortlist"] == []
-    nothing = scout.lookup("Zebra-9000")
-    assert nothing["by_name"]["status"] == "none" and nothing["by_name"]["suggestions"] == [] and nothing["by_name"]["outside_trusted_list"] == []
-
-
-def test_names_that_cannot_be_looked_up_are_refused_in_plain_words(by_name):
-    for bad, part in (("", "Enter the name of a model"), ("   ", "Enter the name of a model"), ("ab", "at least three letters or digits"),
-                      ("--", "A model name has letters"), ("x" * 121, "A model name has letters"), ("name|rm -rf", "A model name has letters"),
-                      ("../../etc/passwd", "A model name has letters"), ("nvidia/ab", "at least three letters or digits"), ("a?b=c&d", "A model name has letters")):
-        with pytest.raises(ValueError, match=part):
-            scout.parse_name(bad)
-    assert scout.parse_name("deepseek-ai/DeepSeek-V4.1-Flash") == ("deepseek-ai", "DeepSeek-V4.1-Flash")
-    assert scout.parse_name("  DeepSeek   V4.1 Flash ") == (None, "DeepSeek V4.1 Flash")
-    assert scout.name_key("DeepSeek-V4.1_Flash  GGUF") == scout.name_key("deepseek v4.1 flash-gguf") == "deepseekv4.1flashgguf"
-    assert by_name.seen == [], "nothing was asked of any source"
-
-
-def test_sources_that_do_not_answer_and_too_many_versions_are_said(monkeypatch):
-    silent = MadeUpHub(answers=False)
-    monkeypatch.setattr(scout, "Fetcher", lambda: silent)
-    monkeypatch.setattr(scout.resources, "meminfo", lambda: {"MemTotal": 121.7, "MemAvailable": 117.0})
-    offline = scout.lookup("DeepSeek-V4.1-Flash")
-    assert offline["by_name"]["status"] == "unreachable" and "could not be looked up" in offline["by_name"]["message"]
-    assert offline["by_name"]["searched"]["hub_answers"].startswith("0 of ")
-    assert any(note.startswith("unavailable:") for note in offline["notes"])
-    many = MadeUpHub()
-    monkeypatch.setattr(scout, "Fetcher", lambda: many)
-    from asaw.config import settings
-    settings().data.setdefault("discovery", {})["max_versions_by_name"] = 2
-    try:
-        capped = scout.lookup("DeepSeek-V4.1-Flash")
-    finally:
-        settings().data["discovery"].pop("max_versions_by_name")
-    assert capped["by_name"]["matched"] == 4 and capped["by_name"]["evaluated"] == 2 and len(capped["by_name"]["not_evaluated"]) == 2
-    assert all("more than 2 versions match" in item["why"] for item in capped["by_name"]["not_evaluated"])
-    assert any("2 matching versions were not evaluated" in note for note in capped["notes"])
-
-
-def test_the_scan_is_as_it_was_and_the_list_shows_both_kinds(by_name, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from asaw.api import app as api
-    client, auth = TestClient(api.app), {"Authorization": "Bearer test-api-token"}
-    scanned = scout.scan(dry_run=True)
-    assert "by_name" not in scanned and not any("added_by_name" in row or "version" in row or "packings" in row for row in scanned["shortlist"])
-    assert any("sort=lastModified" in u for u in by_name.seen)                                   # the scan still asks for recent releases
-    assert set(scanned["shortlist"][0]) == {"model_id", "score", "size_gb", "license", "publisher_trust", "fits_128gb", "suggested_roles",
-                                            "registry_state", "approvals_needed", "why", "recipe_image", "revision"}
-    for n in range(7):
-        scout.scan(dry_run=True, query="flash")
-    for n in range(12):
-        scout.lookup("DeepSeek-V4.1-Flash-NVFP4")
-    listed = client.get("/api/discovery/scans", headers=auth).json()
-    kinds = [row["kind"] for row in listed]
-    assert kinds.count("scan") == 5 and kinds.count("by_name") == 10                             # the last five scans stay in view whatever is added by name
-    assert [row["id"] for row in listed] == sorted((row["id"] for row in listed), reverse=True)
-    lookup_row = next(row for row in listed if row["kind"] == "by_name")
-    assert lookup_row["by_name"]["query"] == "DeepSeek-V4.1-Flash-NVFP4" and lookup_row["shortlist"][0]["added_by_name"] is True
-    assert "by_name" not in next(row for row in listed if row["kind"] == "scan")
-    assert not any("results" in row or "params" in row for row in listed)
-    # the route: a bad name is refused before anything starts, a good one runs in the background under its own task
-    assert client.post("/api/discovery/add", json={"name": "DeepSeek-V4.1-Flash"}).status_code == 401
-    refused = client.post("/api/discovery/add", json={"name": "ab"}, headers=auth)
-    assert refused.status_code == 400 and "at least three letters or digits" in refused.json()["detail"]
-    assert client.post("/api/discovery/add", json={}, headers=auth).status_code == 422
-    started = client.post("/api/discovery/add", json={"name": "deepseek v4.1 flash"}, headers=auth).json()
-    assert started == {"started": True, "task": "discovery-by-name", "status": "running"}
-    for _ in range(200):
-        task = client.get("/api/tasks/discovery-by-name", headers=auth).json()
-        if task["status"] != "running":
-            break
-        __import__("time").sleep(0.02)
-    assert task["status"] == "finished" and task["result"]["by_name"]["evaluated"] == 4 and task["result"]["dry_run"] is True
-    assert registry.list_models() == []
-    recorded = scout.lookup("DeepSeek-V4.1-Flash-NVFP4", dry_run=False)                          # only when asked to, as for a scan
-    assert recorded["recorded_as_discovered"] == 1
-    model = registry.get("nvidia/DeepSeek-V4.1-Flash-NVFP4")
-    assert model["state"] == "discovered" and model["metadata"]["origin"] == "added by name: NVIDIA DGX Spark recipe catalog"
 
 
 def test_only_jobs_whose_runner_is_gone_are_failed_at_api_start():

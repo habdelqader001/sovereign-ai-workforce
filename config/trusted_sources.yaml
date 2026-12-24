@@ -12,13 +12,15 @@ fetch_allowlist:
   - recipes.vllm.ai
   - docs.sglang.io
   - qwen.readthedocs.io
+  - modelscope.cn            # asked for a model only when no other source has it; remove the line to turn that off
 
 # Redirect targets that are acceptable for Hugging Face file resolution.
 redirect_allowlist:
   - .huggingface.co
   - .hf.co
 
-# Publisher trust tiers used for ranking and risk notes.
+# Publishers this Spark's owner knows. The list adds trust; it does not limit what is found. Every other publisher is
+# assessed when a model is found (discovery/provenance.py).
 publishers:
   official:        # model developers / hardware vendor publishing their own checkpoints
     - nvidia
@@ -91,3 +93,19 @@ backend_docs:
 developer_cookbooks:
   thinkingmachines:
     - https://raw.githubusercontent.com/thinking-machines-lab/tinker-cookbook/main/README.md
+
+# "Find a model" searches the Hub and its papers with general words only: a language, a field, an ability. A word is
+# sent when many public models or datasets already use it as a tag, or when it is listed here. Names, places and
+# anything else from a description stay on the Spark.
+search_words: >-
+  accounting agriculture agents agentic architecture astronomy audit automotive aviation banking biology biomedical
+  business chat chemistry chinese classification climate clinical code coding commerce compliance construction
+  contracts conversation cooking coding customer cybersecurity data dentistry design diagnosis document documents economics
+  education electronics energy engineering entertainment environment extraction fashion finance financial fitness
+  forecasting forestry function calling games geography geology government grammar handwriting health healthcare history
+  hospitality humanities insurance invoice invoices journalism languages law legal linguistics literature logistics
+  manufacturing maritime marketing math mathematics mechanics medical medicine mental military mining multilingual
+  multimodal music news nursing nutrition ocr oil gas pharmacy philosophy physics poetry policy politics procurement
+  programming psychology pathology question answering radiology railway reading real estate reasoning religion research retail
+  robotics safety sales science security social software sports sql statistics storytelling summarization support tables tax
+  teaching telecom telecommunications theology tool tourism translation transport travel vision visual veterinary weather writing

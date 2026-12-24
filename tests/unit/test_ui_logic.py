@@ -91,3 +91,16 @@ def test_what_the_page_says_about_versions():
     s = _status({"releases": releases("0.5.3", {"version": "0.5.3", "build": "a", "declared": "0.5.3"}, published), "update": COMPARED,
                  "app": {"app": True, "version": "0.5.3", "can": True, "available": "0.5.4", "state": "ready", "ready": "0.5.4", "error": "It is tried again later."}})
     assert (s["state"], s["own"]["problem"]) == ("available", "It is tried again later.")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_opening_software_updates_asks_github_unless_it_was_just_asked_or_switched_off():
+    source = (APP / "28-versions.js").read_text(encoding="utf-8")
+    line = re.search(r"^  function swDue\(.*$", source, re.M).group(0)
+    cases = [({"checked": 1000 - 3600}, True), ({"checked": None}, True), ({"checked": 1000 - 5}, False),
+             ({"checked": 1000 - 3600, "auto": False}, False), ({"checked": 1000 - 3600, "trusted": False}, False),
+             ({"checked": 1000 + 7200}, True)]                      # the computer's clock was put back
+    done = subprocess.run(["node", "-e", "%s\nprocess.stdout.write(JSON.stringify(%s.map(function (d) { return swDue(d, 1000000); })));"
+                           % (line, json.dumps([case for case, _ in cases]))], capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [due for _, due in cases]

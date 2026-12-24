@@ -8,7 +8,8 @@
 - **Only signed versions are accepted.** The signature and every file's SHA-256 are checked before anything is copied. Your
   very first download is not covered: there you rely on GitHub and HTTPS.
 - **The Spark never contacts GitHub.** Your computer downloads the version and sends it over SSH.
-- **GitHub sees only a download request**, nothing about you or your Spark. The check runs every six hours; you can turn it off.
+- **GitHub sees only a download request**, nothing about you or your Spark. The check runs every six hours and
+  when you open **Software updates…**; you can turn it off.
 - **Rolling back keeps the Spark's data.** An older version may not show what a newer one stored.
 - **A git clone is never replaced.** **Sync from this computer**, under Advanced, sends it to the Spark.
 

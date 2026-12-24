@@ -27,7 +27,7 @@ for place in (ROOT / "src", ROOT):
     if str(place) not in sys.path:
         sys.path.insert(0, str(place))
 
-from asaw.gateway import install, releases                               # noqa: E402
+from asaw.gateway import core, install, releases, store                  # noqa: E402
 from tests.unit import test_gateway as base                              # noqa: E402
 from tests.unit import test_gateway_update as upd                        # noqa: E402
 
@@ -223,6 +223,21 @@ class TrustTests(unittest.TestCase):
         self.rel.set_auto(True)
         self.assertTrue(self.rel.due())
 
+    def test_a_check_that_ends_while_the_page_asks_does_not_pass_for_finished_with_the_old_list(self):
+        self.pub.publish("0.2.0")
+        self.rel.refresh()
+        gw = core.Gateway(self.root, store.MemoryStore())
+        gw.releases, known = self.rel, self.rel.known
+
+        def ends_right_after():
+            old = known()
+            self.rel.checking = False
+            return old
+        self.rel.checking, self.rel.known = True, ends_right_after
+        said = gw.versions()
+        self.assertEqual((said["latest"], said["checking"]), ("0.2.0", True), "still checking, so the page asks again")
+        self.assertFalse(gw.versions()["checking"])
+
     def test_a_dashboard_without_a_publisher_key_accepts_nothing_and_asks_nobody(self):
         self.pub.publish("0.2.0")
         empty = self.root / "none"
@@ -343,7 +358,6 @@ class ReleaseFlowTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         self.assertEqual((self.moved, self.gw.releases.current()), (["0.3.0"], "0.3.0"))
-        from asaw.gateway import core, store
         again = core.Gateway(self.root, store.MemoryStore())                  # the gateway that takes over still has the outcome to show
         self.assertEqual((again._update_result["ok"], again._update_result["version"]), (True, "0.3.0"))
         again.update_seen()

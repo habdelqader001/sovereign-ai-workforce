@@ -6,7 +6,7 @@
             control plane (may reach the internet, read-only)        data plane (offline)
           ┌──────────────────────────────────────────────┐   ┌──────────────────────────────────┐
  operator │ api/  ui/         authenticated API+dashboard │   │ inference/  vLLM container with  │
- ───────► │ discovery/        trusted-source model scout  │   │   no network, API on a socket    │
+ ───────► │ discovery/        model discovery             │   │   no network, API on a socket    │
           │ cookbooks/        sources → evidence → profile│   │ sandbox/    throwaway containers │
           │ model_registry/   state machine + approvals   │   │   with no network                │
           │ evaluation/       benchmarks, recommendations │   │ orchestrator/ plan → agent loop  │
@@ -27,7 +27,7 @@
 | `abilities/` | Tools the sandbox can be given: the catalog with pinned versions, adding and removing them, the question a run puts, and a run's own container for tools it writes itself. |
 | `desktop/` | Computer use (off by default): a throwaway desktop for a run, its rules, its only way out and its record. See [Computer use](computer-use.md). |
 | `ingest/` | Reading the documents of a run: `box/` is the only code that parses a file's bytes and runs in the parser sandbox (type detection, readers for PDF, Office, pictures, archives, standard library only); beside it the code that checks what the sandbox wrote, reads pictures with the model, and builds the search index. |
-| `discovery/` | On-demand scout over NVIDIA's recipe catalog, the shortlist and trusted Hub publishers. Never installs. |
+| `discovery/` | `engine.py` finds models by name or need in every source and assesses each (`provenance.py`: publisher, origin, license, files, engine); `names.py` resolves names, `advisor.py` weighs published evidence (`evidence.py`), `scout.py` scans for what is new. A new source is one class in `engine.SOURCES`. Never installs. |
 | `evaluation/` | 30 synthetic cases, deterministic graders, metrics, promotion gates, recommendations. |
 | `api/`, `ui/` | FastAPI service and a single-file dashboard (no external requests). The file is generated: see [Development](development.md). |
 | `sysadmin/` | The AI System Assistant: rules for every command, the runner, conversations and the command log. |
@@ -67,7 +67,7 @@ All `/api/*` routes need `Authorization: Bearer $ASAW_API_TOKEN`. Interactive do
 | `POST /api/models/{document,check,validate,benchmark,request-approval}` | autonomous steps |
 | `POST /api/models/{stage,approve,activate,reject}`, `POST /api/rollback` | human-only, need `X-Approver-Token` |
 | `POST /api/models/load` (`{"model": "..."}`; without a name the production model), `POST /api/models/unload` | load a staged or later model, or free the memory; refused with 409 and the reason while a run, an evaluation or a benchmark has the GPU |
-| `POST /api/discovery/scan`, `POST /api/discovery/add` (one model by name: `{"name": "DeepSeek-V4.1-Flash"}`), `GET /api/discovery/scans` (the last five scans and the last ten models added by name) | model scout |
+| `POST /api/discovery/scan`, `POST /api/discovery/add` (one model by name: `{"name": "DeepSeek-V4.1-Flash"}`), `POST /api/discovery/recommend` (models for a described use case: `{"need": "read scanned invoices"}`), `GET /api/discovery/scans` (the last five scans and the last ten searches) | model scout |
 | `GET /api/cookbooks?model=`, `GET /api/profiles?model=`, `/api/profiles/{diff,tests,prompt}` | evidence and profiles |
 | `POST /api/jobs` (with your own objective also `"self_correction": 0-3` and `"memory": "off"`, `"read"` or `"read_write"`, and `"execution_mode": "auto"`, `"fast"`, `"standard"` or `"deep"`, and `"desktop": {"sites": ["erp.example.com"]}`), `GET /api/jobs/{id}`, `POST /api/jobs/{id}/cancel`, `GET /api/jobs/{id}/artifacts/{name}`, `GET /api/jobs/{id}/desktop` (its steps and the question that waits), `GET /api/jobs/{id}/desktop/{step}` (the picture), `POST /api/jobs/{id}/desktop/allow` (needs `X-Approver-Token`), `POST /api/jobs/{id}/desktop/refuse`, `POST /api/jobs/{id}/delete` (needs `X-Approver-Token`), `GET /api/deleted-jobs` | jobs |
 | `GET /api/assistant`, `POST /api/assistant/messages`, `GET /api/assistant/conversations/{id}` (also `/stop`, `/revoke`, `/delete`), `POST /api/assistant/commands/{id}/run` (needs `X-Approver-Token`), `POST /api/assistant/commands/{id}/decline`, `POST /api/assistant/conversations/{id}/screen`, `POST /api/assistant/conversations/{id}/full-control` and `POST /api/assistant/screen/setup` (both need `X-Approver-Token`), `GET /api/assistant/log` | the AI System Assistant |

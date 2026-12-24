@@ -71,7 +71,7 @@
     task: { running: ["run", "Running"], finished: ["ok", "Finished"], failed: ["bad", "Failed"] },
     approval: { pending: ["wait", "Pending"], approved: ["ok", "Approved"], denied: ["bad", "Denied"] },
     source: { fetched: ["ok", "Fetched"], cached: ["ok", "Cached"], stale: ["warn", "Stale"], unavailable: ["bad", "Unavailable"], skipped: ["neutral", "Skipped"] },
-    trust: { official: ["ok", "Official"], hardware_vendor: ["ok", "Hardware vendor"], backend: ["info", "Backend"], third_party: ["warn", "Third party"], community: ["warn", "Community"] },
+    trust: { official: ["ok", "Official"], verified: ["ok", "Verified"], established: ["info", "Established"], hardware_vendor: ["ok", "Hardware vendor"], backend: ["info", "Backend"], third_party: ["warn", "Third party"], community: ["warn", "Community"], unverified: ["warn", "Unverified"] },
     confidence: { high: ["ok", "High"], medium: ["info", "Medium"], low: ["warn", "Low"] },
     verdict: { confirmed: ["ok", "Confirmed"], disputed: ["bad", "Disputed"], unclear: ["warn", "Unclear"] },
     severity: { high: ["bad", "High"], medium: ["warn", "Medium"], low: ["neutral", "Low"] },
@@ -98,7 +98,7 @@
     jobs: { list: null, examples: null, error: null, selected: null, detail: null, detailError: null, artifact: null },
     runCache: new Map(),                // job id -> finished job record without events
     bench: { runs: null, error: null, selected: null, results: null, resultsFor: null, resultsError: null, recs: null, recsError: null },
-    disc: { scans: null, error: null, last: null, scanError: null, addName: "", addError: null, addBusy: false, addFor: null, lastAdd: null, evals: null, evalsMissing: false },
+    disc: { scans: null, error: null, last: null, scanError: null, addName: "", addError: null, addBusy: false, addFor: null, lastAdd: null, needText: "", needError: null, needBusy: false, needFor: null, lastNeed: null, evals: null, evalsMissing: false },
     appr: { list: null, error: null },
     mem: { list: null, facts: null, log: null, error: null, missing: false, tried: null },      // the agent memory: notes, limits and counts, change log
     uploads: undefined                  // {limits} once asked; null when this server does not take uploads

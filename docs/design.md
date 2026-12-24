@@ -77,7 +77,7 @@ Teaching is the guided tour's job (`js/60-tour.js`), so that working pages need 
   added to the agents' time. "Checked by program" and the AI check are separate marks and separate
   cards; an AI check that was not done is said, in neutral colour, with the reason. Never one "Verified".
 - **Software updates** is the one place for versions (`js/28-versions.js`). The dialog shows a state,
-  a version and one button. "What's new", "Version history" and "Advanced details" are views of the
+  a version and one button. It checks when it opens, and "Check for updates" is always in reach. "What's new", "Version history" and "Advanced details" are views of the
   same dialog. Installing an earlier version is a rollback and is named so. Copying a working copy to
   the Spark is "Sync", under Advanced. What the dialog says comes from `swStatus()`:
   - a version counts as installed only when the Spark's files are exactly a published version, or its
@@ -128,7 +128,7 @@ What a person comes to do, where it starts, and what they meet there. A new jour
 | Watch and inspect a run | Agent workspace, Runs | Marks, one figures row, closed details |
 | Decide an approval | Approvals | Evidence, two buttons, one dialog |
 | Keep agent notes | Agent memory | Filter with counts, menu per note |
-| Find and evaluate a model | Discovery | One action, path as filters |
+| Find and evaluate a model | Discovery | One action, path as filters; a dialog with two ways in, a name or a described need; up to three cards with one reason each |
 | Promote, load, roll back a model | Model registry | What happens, in plain words |
 | Read a model's profile | Cookbooks | One line, tooltips |
 | Compare results, see routing | Benchmarks | Weights as a bar |

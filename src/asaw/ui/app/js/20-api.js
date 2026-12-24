@@ -256,7 +256,7 @@
   }
   function taskLabel(key) {
     const p = taskParts(key);
-    const name = own({ discovery: "Discovery scan", "discovery-by-name": "Model lookup by name", document: "Documentation refresh", validate: "Profile validation", benchmark: "Benchmark", load: "Model load", unload: "Model unload" }, p.type) || ("Task " + p.type);
+    const name = own({ discovery: "Discovery scan", "discovery-by-name": "Model lookup by name", "discovery-by-need": "Model search by use case", document: "Documentation refresh", validate: "Profile validation", benchmark: "Benchmark", load: "Model load", unload: "Model unload" }, p.type) || ("Task " + p.type);
     return p.model ? name + " for " + p.model : name;
   }
   function taskRunning(key) { const s = tasks.seen.get(key); return !!s && s.status === "running"; }
@@ -278,7 +278,8 @@
       const prev = tasks.seen.get(key);
       if (prev && prev.localStart && prev.localStart > sentAt) continue;     // snapshot is older than our own start request
       if (!prev || prev.status !== t.status) changed = true;
-      tasks.seen.set(key, { status: t.status, started_at: t.started_at });
+      if (prev && prev.step !== t.step) changed = true;
+      tasks.seen.set(key, { status: t.status, started_at: t.started_at, step: t.step });
       if (prev && prev.status === "running" && t.status !== "running") settleTask(key, t, null);
     }
     for (const entry of Array.from(tasks.seen.entries())) {
@@ -289,6 +290,7 @@
       changed = true;
       if (prev.status === "running") {
         stopFast(key);
+        Object.keys(FM_TASK).forEach(function (k) { if (FM_TASK[k] === key) fmDone(k); });
         notify("error", taskLabel(key) + " is no longer tracked by the server (the API process may have restarted). Check the result before starting it again.");
       }
     }
@@ -302,6 +304,7 @@
   // Quicker polling of /api/tasks/{key} for keys the server can route (the discovery scan).
   function fastWatch(key) {
     if (tasks.unroutable.has(key) || tasks.fast.has(key)) return;
+    const every = key === FM_TASK.need || key === FM_TASK.name ? 1000 : TASK_POLL_MS;      // someone is watching these
     const tick = async function () {
       tasks.fast.delete(key);
       if (!state.token || !taskRunning(key)) return;
@@ -309,11 +312,12 @@
       try { t = await api(taskUrl(key)); }
       catch (err) { if (!isAuth(err) && err.status === 404) tasks.unroutable.add(key); return; }
       if (!state.token || !taskRunning(key)) return;       // settled meanwhile through the status poll
-      if (!t || t.status === "running") { tasks.fast.set(key, setTimeout(tick, TASK_POLL_MS)); return; }
+      if (t && t.status === "running" && t.step && t.step !== tasks.seen.get(key).step) { tasks.seen.get(key).step = t.step; onTasksChanged(); }
+      if (!t || t.status === "running") { tasks.fast.set(key, setTimeout(tick, every)); return; }
       tasks.seen.set(key, { status: t.status, started_at: t.started_at });
       settleTask(key, t, t);
     };
-    tasks.fast.set(key, setTimeout(tick, TASK_POLL_MS));
+    tasks.fast.set(key, setTimeout(tick, every));
   }
   async function settleTask(key, brief, full) {
     stopFast(key);
@@ -324,10 +328,17 @@
     }
     if (!state.token) return;
     const out = describeTask(key, t);
-    const p = taskParts(key);
-    if (p.model) logAction(p.model, out.kind, out.text); else notify(out.kind, out.text);
+    const p = taskParts(key), search = key === FM_TASK.name ? "name" : key === FM_TASK.need ? "need" : null;
+    if (p.model) logAction(p.model, out.kind, out.text);
+    else if (!search) notify(out.kind, out.text);
+    else if (!fmOn()) notify(out.kind, out.text, undefined, { label: "Show", onClick: function () { go("discovery"); fmOpen(search); } });      // the open dialog shows it itself
     if (key === "discovery" && t && t.result && typeof t.result === "object") state.disc.last = t.result;
-    if (key === "discovery-by-name") {                     // a model added by name: its outcome is shown on the Discovery page, found or not
+    if (search) fmDone(search);
+    if (key === FM_TASK.need) {
+      if (t && t.status !== "failed" && t.result && typeof t.result === "object") state.disc.lastNeed = t.result;
+      else state.disc.needError = "The search did not finish: " + ((t && t.error) || "the server recorded no error message") + ". Try again.";
+    }
+    if (key === FM_TASK.name) {                            // found or not, the dialog shows the outcome
       if (t && t.status !== "failed" && t.result && typeof t.result === "object") state.disc.lastAdd = t.result;
       else state.disc.addError = "The lookup did not finish: " + ((t && t.error) || "the server recorded no error message") + ". Nothing was changed. Try again.";
     }
@@ -364,6 +375,7 @@
       const b = r.by_name || {};
       return { kind: b.status === "found" ? "ok" : "error", text: String(b.message || (label + " finished.")) + (b.status === "found" ? " Nothing was installed." : " Nothing was scanned in its place.") };
     }
+    if (type === "discovery-by-need") { const b = r.by_need || {}; return { kind: b.status === "found" || b.status === "closest" ? "ok" : "error", text: String(b.message || (label + " finished.")) }; }
     if (type === "discovery") return { kind: "ok", text: "Discovery scan finished: " + n(r.candidates) + " candidates ranked, " + n(r.recorded_as_discovered) + " recorded in the registry, " + n(r.installed) + " installed. Nothing was downloaded." };
     if (type === "validate") return { kind: r.required_passed ? "ok" : "error", text: label + " finished: required tests " + (r.required_passed ? "passed" : "did not all pass") + "; profile version " + n(r.profile_version) + " is '" + n(r.profile_status) + "'." };
     if (type === "benchmark") { const s = r.summary || {}; return { kind: "ok", text: label + " finished: run #" + n(r.run_id) + " (" + n(r.suite) + "), " + n(s.passed) + " of " + n(s.cases) + " cases passed." }; }

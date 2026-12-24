@@ -189,7 +189,7 @@ discovery:
   schedule_enabled: false    # on-demand only until an operator turns this on
   schedule_hours: 24
   max_candidates: 25
-  max_versions_by_name: 30   # "Add a model by name": versions evaluated per name; more are listed as not evaluated
+  max_versions_by_name: 20   # Find a model, by name: versions evaluated per name; more are listed as not evaluated
 
 evaluation:
   seed: 20261130

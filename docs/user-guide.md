@@ -25,7 +25,7 @@ The pages are in the sidebar. Their addresses are stable, so a page, and the ite
 | Agent memory | Short notes agents keep between runs, and a log of every change to them. |
 | Approvals | Requests waiting for a human. Deciding asks you to confirm (or, when signed in directly with the API token, for the approver token). |
 | Model registry | Models, lifecycle state, memory estimate, prompt profile status and latest benchmark; the model actions; side-by-side comparison. |
-| Discovery & evaluation | Where each candidate stands on the promotion path, with its review flags; scout scans. |
+| Discovery & evaluation | Where each candidate stands on the promotion path, with its review flags. **Find a model** searches by name, or recommends models for a described use case. |
 | Cookbooks & profiles | Sources with provenance, the compiled prompt per agent role, conventions, validation tests, versions and their differences. |
 | Benchmarks & routing | Runs and trends, the measurements the router weighs, recent routing decisions, promotion advice. |
 | Spark health | Memory, endpoint, GPU power and connection figures (each marked measured, estimate or configured), background tasks, read-only configuration. **Load** and **Unload** for the model; behind the gateway also whether the app on the Spark matches this computer's copy. |

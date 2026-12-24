@@ -263,3 +263,15 @@ def test_the_api_lets_only_the_approver_start_it(chain):
     listed = client.get("/api/evaluations", headers=auth).json()
     assert listed[0]["model_id"] == MODEL and listed[0]["phase"] == "done"
     assert client.post("/api/models/evaluate/prepare", json={"model": "bad id"}, headers=auth).status_code == 400
+
+
+def test_what_there_is_to_review_is_confirmed_on_the_spark_and_recorded(chain):
+    chain.seen["risks"] = ["publisher Some Lab: an account few know"]
+    chain.onboard.prepare(MODEL)
+    wait(chain.onboard, MODEL, ("prepared",))
+    with pytest.raises(ValueError, match="review notes"):
+        chain.onboard.start(MODEL, "operator")
+    assert chain.seen["downloads"] == []
+    chain.onboard.start(MODEL, "operator", reviewed=True)
+    rec = wait(chain.onboard, MODEL, ("done",))
+    assert rec["reviewed"]["by"] == "operator" and rec["reviewed"]["notes"] == chain.seen["risks"]

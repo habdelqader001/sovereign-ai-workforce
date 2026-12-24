@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +32,7 @@ class FetchResult:
     final_url: str = ""
     error: str = ""
     from_cache: bool = False
+    retry_after: int = 0                                      # seconds the source asks to wait, when it is limiting requests
 
     @property
     def text(self) -> str:
@@ -69,6 +71,25 @@ class Fetcher:
     def _cache_paths(self, url: str) -> tuple[Path, Path]:
         key = hashlib.sha256(url.encode()).hexdigest()[:32]
         return self.cache_dir / f"{key}.bin", self.cache_dir / f"{key}.json"
+
+    def recent(self, url: str, max_age_s: float) -> FetchResult | None:
+        """What was fetched before, if it is no older than this."""
+        try:
+            return self._from_cache(url) if time.time() - self._cache_paths(url)[1].stat().st_mtime <= max_age_s else None
+        except (OSError, ValueError):
+            return None
+
+    def forget(self, older_than_s: float, keep_bytes: int) -> None:
+        """Remove what is old, and the oldest of the rest when it takes more room than this."""
+        try:
+            files = sorted(((p.stat().st_mtime, p.stat().st_size, p) for p in self.cache_dir.glob("*.*")), reverse=True)
+        except OSError:                                        # another search is tidying up
+            return
+        room = keep_bytes
+        for stamp, size, path in files:
+            room -= size
+            if room < 0 or time.time() - stamp > older_than_s:
+                path.unlink(missing_ok=True)
 
     def _from_cache(self, url: str) -> FetchResult | None:
         body, meta = self._cache_paths(url)
@@ -109,7 +130,8 @@ class Fetcher:
                 ok = resp.status_code == 200
                 result = FetchResult(url=url, ok=ok, status_code=resp.status_code, content=data if ok else b"",
                                      sha256=hashlib.sha256(data).hexdigest() if ok else None, fetched_at=stamp,
-                                     final_url=current, error="" if ok else f"HTTP {resp.status_code}")
+                                     final_url=current, error="" if ok else f"HTTP {resp.status_code}",
+                                     retry_after=int(wait) if resp.status_code == 429 and (wait := resp.headers.get("retry-after", "60")).isdigit() else 0)
         except httpx.HTTPError as exc:
             cached = self._from_cache(url)
             if cached:

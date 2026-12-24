@@ -30,24 +30,53 @@ discovered → documented → compatibility_checked → staged → benchmarked �
 Finding candidates (Discovery & evaluation in the dashboard) reads public metadata only and installs
 nothing:
 
-- **Run dry-run scan** asks the three sources (NVIDIA's recipe catalog, `config/candidates.yaml`,
-  recent releases of the trusted publishers in `config/trusted_sources.yaml`), checks each candidate
-  against this device's memory and ranks them.
-- **Add a model by name** looks one name up in the same three sources and evaluates only that
-  model. Capital letters, dashes, underscores and spaces make no difference (`deepseek v4.1 flash`
-  finds `DeepSeek-V4.1-Flash`); a publisher can be named in front (`nvidia/...`), and a pasted Hub
-  address works. Every repository whose name contains the name counts as a version of it: other
-  sizes, quantizations, instruct and base variants, GGUF and other formats, and models named after
-  it. Each is described and ranked like a scan result and labelled "Added by name"; one that does
-  not fit the Spark's memory is listed with what it would need, and a GGUF repository lists every
-  packing with its own answer. When nothing matches, the page says so, offers close matches and
-  names publishers outside the trusted list that have the name (they are not evaluated). No scan
-  is run in its place. At most 30 versions are evaluated per name (`discovery.max_versions_by_name`);
-  the rest are listed as not evaluated. Like the scan from the dashboard, it records nothing in
-  the registry.
+- **Scan sources** looks at NVIDIA's recipe catalog, `config/candidates.yaml` and what is new on the
+  Hugging Face Hub, checks each candidate against this device's memory and ranks them.
+- **Find a model → Search by model name** looks the name up on the whole Hugging Face Hub, in NVIDIA's
+  recipes and in this Spark's shortlist and registry. Capital letters, separators and typos make no
+  difference; a publisher in front, an address or a former name works too. When none of them has the model,
+  ModelScope is asked. The model itself comes
+  first, then copies in other formats, then models made from it. At most 20 versions are looked at
+  closely (`discovery.max_versions_by_name`).
 
-**Evaluate this model** (the Next column of a scan's shortlist, for a model that fits) takes one
-candidate from the scan to an approval request:
+  | Standing | Meaning |
+  |---|---|
+  | Ready to evaluate | Known publisher, open license, an engine that runs it |
+  | Needs review | It can run; the publisher, license, code or engine needs a look first |
+  | Unverified publisher | Found, but little is known about the account behind it |
+  | Access needed | Its publisher asks for a sign-in first |
+  | Does not run here | Too large, or a format no engine on the Spark reads |
+  | Blocked | The Hub's own check reports harmful files |
+  | Only on ModelScope | Found there and nowhere else. An evaluation downloads from Hugging Face, so it cannot be started |
+  | Not available | Announced by its publisher, without weights to download |
+
+- **Find a model → Describe your use case** recommends up to three models for a task described in
+  plain words. The production model names what the task requires (languages, fields, skills). The
+  program then searches models of every publisher, reads model cards, test results, official
+  leaderboards and papers on the Hugging Face Hub, and rates each requirement:
+
+  | Level | Meaning |
+  |---|---|
+  | Proven | A published test measures it, and the model did well next to others |
+  | Stated | The publisher says so, or a test that shows no lead over others. An unknown account's own figures count as this |
+  | Inferred | Only something nearby suggests it: the base model, the training data, a wider field |
+  | Weak | A published test or the publisher speaks against it |
+  | Unknown | Nothing published was found |
+
+  Suitability decides the order. Memory, disk and license are limits; size, speed and a ready recipe
+  only decide between models that suit about equally well. Every level keeps its source. When no
+  model has evidence for everything, the result says so and shows the closest.
+
+  When no model covers everything, ModelScope is searched as well.
+
+  The description never leaves the Spark. Only general words are searched for, such as "arabic" or
+  "legal": words that public models already carry as tags, or that `search_words` in
+  `config/trusted_sources.yaml` lists. The result shows which. Remove `modelscope.cn` from
+  `fetch_allowlist` there and ModelScope is never asked. Without a loaded model, keywords are
+  matched instead and the result says so. It records nothing in the registry.
+
+**Evaluate this model** (the Next column of a scan's shortlist and every result of Find a model, for
+a model that fits) takes one candidate to an approval request:
 
 1. *Without asking* (what agents may do on their own): reads its documentation and records it,
    then checks memory, license and security. The card on the page then says what the rest would
@@ -55,7 +84,7 @@ candidate from the scan to an approval request:
    the production model is unloaded while the candidate is measured. A model the check
    refuses stops here with the reason; one without a recipe goes on as described below.
 2. *After your confirmation* (an approver request, like Stage; in token mode it needs the approver
-   token; review flags have to be ticked as read): downloads the container image by its pinned
+   token; review notes have to be confirmed as read, and are recorded with your decision): downloads the container image by its pinned
    digest and the weights at the pinned revision, stages them (recorded as your decision), waits
    until no run uses the GPU, loads the candidate for evaluation, validates its prompt profile, runs
    the smoke benchmark, loads the model that was loaded before back, and requests approval with

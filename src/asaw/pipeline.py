@@ -54,13 +54,14 @@ def document_model(model_id: str, revision: str | None = None, found: dict[str, 
         pick = profile.runtime.get("recommended_packing")
         chosen = [s for s in gguf if pick and s["rfilename"].endswith(f"-{pick}.gguf")] or gguf
         size_gb = max((s.get("size") or 0) for s in chosen) / GB
+    assessed = _assess(model_id, hub, bool(bundle.recipe))
     row = registry.upsert_discovered(
         model_id, bundle.revision, model_id.split("/")[0], card.get("license_name") or card.get("license"),
         _role_for(model_id), profile.backend, round(size_gb, 2), [t for t in hub.get("tags", []) if ":" not in t][:20],
         {"downloads": hub.get("downloads"), "likes": hub.get("likes"), "gated": hub.get("gated"),
          "last_modified": hub.get("lastModified"), "pipeline_tag": hub.get("pipeline_tag"),
-         "publisher_trust": collector.publisher_trust(model_id.split("/")[0]),
-         "base_model": bundle.base_model_id, "custom_code": "custom_code" in (hub.get("tags") or []),
+         "publisher_trust": assessed["publisher"]["level"], "assessment": assessed,
+         "base_model": bundle.base_model_id, "custom_code": any("custom Python code" in x for x in assessed["review"]),
          "recipe_id": (bundle.recipe or {}).get("id"), "recipes_commit": bundle.recipes_commit,
          "file_count": len(siblings), "download_exclude": left_out},
     )
@@ -105,6 +106,17 @@ def document_model(model_id: str, revision: str | None = None, found: dict[str, 
             "recipe_note": bundle.recipe_note, "conflicts": [c.field for c in profile.conflicts], "report": str(report), "errors": bundle.errors}
 
 
+def _assess(model_id: str, hub: dict[str, Any], recipe: bool) -> dict[str, Any]:
+    """Who published it, its license, its files and the engine that runs it. When the Hub does not answer, nothing is
+    known about the publisher, and that is what a person gets to see."""
+    from .discovery import provenance
+    from .discovery.hub import Limited, Sources
+    try:
+        return provenance.assess(Sources(), model_id, hub, recipe)
+    except Limited:
+        return provenance.assess(None, model_id, hub, recipe)
+
+
 def check_compatibility(model_id: str) -> dict[str, Any]:
     """Hardware, license and security gate. Moves 'documented' -> 'compatibility_checked' or rejects."""
     cfg = settings()
@@ -135,12 +147,16 @@ def check_compatibility(model_id: str) -> dict[str, Any]:
         risks.append("repository ships custom Python code (trust_remote_code review needed)")
     if profile.runtime.get("image_trust") in ("community", "unreviewed"):
         risks.append(f"recipe container is not an official image: {profile.runtime.get('image')}")
+    assessed = meta.get("assessment") or {}
+    issues += assessed.get("blocking") or []
     if meta.get("gated"):
         risks.append("gated repository: needs a Hugging Face token")
     lic = (row["license"] or "").lower()
     if lic not in ("apache-2.0", "mit", "bsd-3-clause"):
         risks.append(f"license '{row['license']}' needs review")
-    if meta.get("publisher_trust") != "official":
+    if assessed:                                              # license, custom code and access are listed above in their own words
+        risks += [x for x in assessed.get("review") or [] if not x.startswith(("license ", "no license", "ships custom", "its publisher gives access"))]
+    elif meta.get("publisher_trust") != "official":
         risks.append(f"publisher trust tier: {meta.get('publisher_trust')}")
     disk_ok = resources.disk_free_gb() - float(row["size_gb"] or 0) > float(cfg.get("disk.min_free_gb", 100))
     if not disk_ok:

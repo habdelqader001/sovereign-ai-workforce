@@ -83,6 +83,8 @@
     swLoad(false);
     return d;
   }
+  // Opening the dialog asks GitHub too, at most once a minute, unless automatic checks are off.
+  function swDue(data, now) { return data.trusted !== false && data.auto !== false && Math.abs(now / 1000 - (data.checked || 0)) > 60; }
   // Asks the gateway what it knows; with `refresh` GitHub is asked first.
   async function swLoad(refresh) {
     if (!sw || sw.busy) return;
@@ -91,9 +93,13 @@
     mine.busy = "check"; mine.error = ""; swDraw();
     try {
       mine.data = await gwCall("/gateway/releases", refresh ? { refresh: true } : {}, refresh ? 180000 : 30000);
+      // a check was under way already: its answer is the one to show
+      for (let i = 0; mine.data.checking && i < 30 && sw === mine; i++) {
+        await new Promise(function (done) { setTimeout(done, 1000); });
+        mine.data = await gwCall("/gateway/releases", {}, 30000);
+      }
       if (refresh) await gwRefresh();
-      // never asked yet: ask once, unless that was switched off
-      if (!refresh && mine.data.trusted !== false && !mine.data.checked && mine.data.auto !== false) { mine.busy = null; return swLoad(true); }
+      if (!refresh && sw === mine && swDue(mine.data, Date.now())) { mine.busy = null; return swLoad(true); }
     } catch (err) { mine.error = gwErr(err); }
     mine.busy = null;
     if (sw === mine) swDraw();
@@ -115,10 +121,11 @@
   }
   function swStatusView() {
     const s = swStatus(sw.data || undefined), out = [];
-    const failed = sw.error || (s.error && !s.target && s.trusted);
+    const failed = sw.error || (s.trusted && s.error);
     const checking = sw.busy === "check" || (s.state === "checking" && !failed);
     const installed = s.spark.version || s.own.version;
-    const check = function (primary) { return btn(failed ? "Try again" : "Check for updates", function () { swLoad(true); }, { cls: primary ? "primary block" : "block", icon: "refresh", id: "sw-check" }); };
+    let checkable = false;           // is there a way to check in what is shown? If not, a link below is it
+    const check = function (primary) { checkable = true; return btn(failed ? "Try again" : "Check for updates", function () { swLoad(true); }, { cls: primary ? "primary block" : "block", icon: "refresh", id: "sw-check" }); };
     if (sw.busy === "plan") out.push(swHero("run", "st-running", "Preparing the update…"));
     else if (s.own.busy) out.push(swHero("run", "st-running", s.own.busy === "installing" ? "Restarting…" : "Downloading…", "The app restarts by itself when it is ready."));
     else if (checking) out.push(swHero("run", "st-running", "Checking for updates…", installed ? "Version " + installed : null));
@@ -129,7 +136,7 @@
     } else if (failed) {
       out.push(swHero("warn", "alert", "Couldn't check for updates", installed ? "Version " + installed + " is installed." : null));
       out.push(check(true));
-      out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(sw.error || s.error)); }));
+      out.push(details("sw-why", "Details", function () { return h("p", { class: "small" }, String(failed)); }));
     } else if (s.state === "offline") {
       out.push(swHero("neutral", "st-neutral", "No Spark connected", s.own.version ? "This " + (s.own.kind === "app" ? swAppName() : "dashboard") + " is version " + s.own.version + "." : null));
       out.push(check(true));
@@ -143,6 +150,7 @@
       out.push(swHero("ok", "st-done", "Up to date", installed ? "Version " + installed : null));
       out.push(check(false));
     }
+    if (failed && s.state === "available" && !checking && !sw.busy) out.push(h("p", { class: "sw-note", role: "status" }, tipped("Couldn't check for newer versions.", String(failed))));
     if (s.own.problem && !s.own.busy && !checking) out.push(h("p", { class: "sw-note", role: "status" }, s.own.problem));
     // the parts only when they differ: a summary, never a table of everything
     if (s.conn && s.spark.version && s.own.version && s.spark.version !== s.own.version && !checking) {
@@ -154,6 +162,7 @@
     const notes = s.target ? swNotes(s.target) : null;
     if (notes && !checking) out.push(details("sw-new", "What's new", function () { return ul(notes, "tight small"); }));
     out.push(h("div", { class: "sw-links" },
+      gwHas("releases") && !checkable && !checking && !sw.busy && !s.own.busy ? linkBtn("sw-check", "Check for updates", function () { swLoad(true); }, { class: "linkbtn quiet" }) : null,
       gwHas("releases") ? linkBtn("sw-history", "Version history", function () { sw.view = "history"; swDraw(); }, { class: "linkbtn quiet" }) : null,
       linkBtn("sw-advanced", "Advanced details", function () { sw.view = "advanced"; swDraw(); }, { class: "linkbtn quiet" })));
     return out;
@@ -231,7 +240,7 @@
   function swHistory() {
     const data = sw.data || {}, items = Array.isArray(data.items) ? data.items : [], s = swStatus(sw.data || undefined), here = s.spark.verified ? s.spark.version : null, base = s.spark.version;
     const out = [swBack()];
-    if (sw.busy === "check" && !items.length) { out.push(loading("Loading…")); return out; }
+    if (sw.busy === "check") { out.push(loading("Loading…")); return out; }
     if (data.trusted === false) out.push(callout("warn", h("p", null, "This copy of the dashboard accepts no published version.")));
     if ((data.refused || []).length) out.push(details("sw-refused", plural(data.refused.length, "version") + " not offered", function () { return ul(data.refused.map(function (r) { return String(r.why); }), "tight small"); }));
     if (!items.length) { out.push(muted(data.checked ? "No version has been published yet." : "Not checked yet.")); return out; }
@@ -268,7 +277,7 @@
         ["Latest release", s.latest || h("span", { class: "muted" }, "None known")],
         ["Last checked", data.checked ? timeEl(new Date(data.checked * 1000).toISOString(), true) : h("span", { class: "muted" }, "Never")]]),
       gwHas("releases") ? h("div", { class: "stack g2" },
-        toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
+        toggle("sw-auto", "Check for updates automatically", "This computer asks GitHub every six hours and when this window opens. Nothing is installed without your confirmation.", data.auto !== false, false, function (on) { return gwCall("/gateway/releases/auto", { on: on }); }, function (v) { data.auto = v; }),
         a ? toggle("sw-app-auto", "Update the " + swAppName() + " automatically", "A new version is downloaded and checked (signed by the publisher" + (gwOnWindows() ? "" : ", accepted by Apple") + "), then the app restarts as it once the dashboard has not been used for ten minutes.",
           a.auto !== false, !a.can, function (on) { return gwCall("/gateway/app-update/auto", { on: on }); }, function (v) { a.auto = v; }) : null) : null,
       sync ? h("div", { class: "sw-sync" },

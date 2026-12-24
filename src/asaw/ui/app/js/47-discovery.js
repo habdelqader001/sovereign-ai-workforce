@@ -9,26 +9,26 @@
   VIEWS.discovery = {
     build: function (root) {
       const U = ui.disc = { tab: "pipeline", stage: null, tabsHost: h("div"), panel: h("div", { class: "tabpanel stack g4", role: "tabpanel", id: "disc-panel", tabindex: "-1" }), scanHost: h("div", { class: "page-actions" }),
-        addHost: h("div", { class: "add-model-host" }) };
+        findHost: h("div", { class: "page-actions" }) };
       put(root,
         h("header", { class: "page-head" },
           h("div", { class: "page-title" }, h("h1", { tabindex: "-1" }, "Discovery & evaluation"),
             hint("Candidates move through documentation, a compatibility check, staging, validation and benchmarks before an approver can approve and activate them. Nothing is promoted automatically.\n"
               + "Nothing is installed by a scan: it reads public metadata from the server's allow-listed sources, checks whether each candidate fits this device and ranks the results. It downloads no weights, containers or code, and records nothing in the registry. "
               + "Evaluate on a result takes one model further, and asks you before it downloads anything.", "Discovery & evaluation")),
-          h("div", { class: "page-actions" }, U.addHost, U.scanHost)),
+          h("div", { class: "page-actions" }, U.scanHost, U.findHost)),
         U.tabsHost, rowKeys(U.panel));
     },
     enter: function () { renderDiscovery(); loadDiscovery(); },
     reload: function () { state.modelsAt = 0; loadDiscovery(); },
-    onTasks: function () { renderScanControls(); renderAddForm(); if (ui.disc && ui.disc.tab === "scans" && state.view === "discovery") renderDiscovery(); },
-    onSystem: function () { renderScanControls(); }
+    onTasks: function () { renderScanControls(); renderFind(); fmFollow(); if (ui.disc && ui.disc.tab === "scans" && state.view === "discovery") renderDiscovery(); },
+    onSystem: function () { renderScanControls(); if (fmOn() && fm.view === "choose") fmDraw(false); }
   };
   async function loadDiscovery() {
     const D = state.disc, seq = ++seqs.disc;
     if (!ui.disc) return;
     if (taskRunning("discovery")) fastWatch("discovery");
-    if (taskRunning("discovery-by-name")) fastWatch("discovery-by-name");
+    Object.keys(FM_TASK).forEach(function (k) { if (taskRunning(FM_TASK[k])) fastWatch(FM_TASK[k]); });
     const res = await Promise.allSettled([api("/api/discovery/scans"), fetchModels(15000), state.bench.recs ? null : api("/api/recommendations"), api("/api/evaluations")]);
     if (seq !== seqs.disc || !state.token) return;
     if (res.some(function (r) { return r.status === "rejected" && isAuth(r.reason); })) return;
@@ -81,7 +81,7 @@
     const f = rec.facts || {}, sites = Array.isArray(f.search_sites) && f.search_sites.length ? f.search_sites.map(String) : ["Hugging Face", "GitHub"];
     const page = h("input", { type: "text", inputmode: "url", id: "eval-page", autocomplete: "off", spellcheck: "false", maxlength: "500", placeholder: "https://", "aria-describedby": "eval-page-help" });
     approverDialog({
-      title: "Search outside the trusted lists?", sub: rec.model_id,
+      title: "Search for how to run it?", sub: rec.model_id,
       lines: ["Neither NVIDIA nor vLLM has a recipe for this model.",
         "The Spark searches " + sites.slice(0, -1).join(", ") + " and " + sites[sites.length - 1] + ". Only the model's name is sent.",
         "You choose the source. Nothing is downloaded before that."],
@@ -109,6 +109,7 @@
   function evalChoose(rec) {
     const f = rec.facts || {}, sources = Array.isArray(rec.sources) ? rec.sources : [], risks = Array.isArray(f.risks) ? f.risks.map(String).filter(function (r) { return r.indexOf("how to run it comes from") !== 0; }) : [];
     let pick = null;
+    const seen = risks.length ? h("input", { type: "checkbox", id: "eval-risks-seen" }) : null;
     const list = h("ul", { class: "src-list plain", role: "radiogroup", "aria-label": "Sources, lowest risk first" }, sources.map(function (s) {
       const id = "eval-src-" + s.id, r = RISK[s.level] || RISK.high;
       const radio = h("input", { type: "radio", name: "eval-source", id: id, value: String(s.id) });
@@ -127,11 +128,12 @@
     lines.push("It is used for runs only after your approval.");
     approverDialog({
       title: "How should " + rec.model_id + " be run?", sub: plural(sources.length, "source") + ", lowest risk first" + (isNum(f.pages_read) ? " · " + f.pages_read + " pages read" : ""), lines: lines, cls: "wide",
-      extra: [list, risks.length ? callout("warn", [h("p", null, h("strong", null, "Also noted about the model: ")), ul(risks, "tight small")]) : null],
+      extra: [list, risks.length ? callout("warn", [h("p", null, h("strong", null, "Also noted about the model: ")), ul(risks, "tight small"), h("label", { class: "check", for: "eval-risks-seen" }, seen, h("span", null, "I have read these and want to go ahead"))]) : null],
       submitLabel: "Use this source and evaluate",
       run: async function (token) {
         if (!pick) throw new Error("Choose a source first.");
-        await api("/api/models/evaluate", { method: "POST", body: { model: rec.model_id, source: pick }, approverToken: token });
+        if (seen && !seen.checked) throw new Error("Tick that you have read the review notes, or cancel.");
+        await api("/api/models/evaluate", { method: "POST", body: { model: rec.model_id, source: pick, reviewed: !!(seen && seen.checked) }, approverToken: token });
         state.disc.evals = (await api("/api/evaluations")) || [];
         renderDiscovery();
         evalWatch();
@@ -159,7 +161,7 @@
       reasonLabel: "Reason (optional, recorded with the staging)", submitLabel: img.matches && !want.length ? "Evaluate" : "Download and evaluate",
       run: async function (token, reason) {
         if (seen && !seen.checked) throw new Error("Tick that you have read the review flags, or cancel.");
-        const body = { model: rec.model_id };
+        const body = { model: rec.model_id, reviewed: !!seen };
         if (reason) body.reason = reason;
         await api("/api/models/evaluate", { method: "POST", body: body, approverToken: token });
         state.disc.evals = (await api("/api/evaluations")) || [];
@@ -214,70 +216,11 @@
     const U = ui.disc;
     if (!U) return;
     const running = taskRunning("discovery");
-    const b = btn(running ? "Scanning…" : "Scan sources", startScan, { cls: "primary", icon: running ? "st-running" : "scan", id: "scan-run",
+    const b = btn(running ? "Scanning…" : "Scan sources", startScan, { icon: running ? "st-running" : "scan", id: "scan-run",
       tip: "A dry run: reads public metadata only and ranks the candidates. Installs nothing and records nothing in the registry." });
     lock(b, running);
     if (running) b.querySelector(".ic").classList.add("spin");
     swap(U.scanHost, [b]);
-  }
-  // ---- a model added by name: looked up in the scan's own sources, every version evaluated like a scan result
-  function renderAddForm() {
-    const U = ui.disc, D = state.disc;
-    if (!U) return;
-    const running = taskRunning("discovery-by-name") || D.addBusy;
-    const input = h("input", { type: "text", id: "disc-add-name", autocomplete: "off", autocapitalize: "off", spellcheck: "false", maxlength: "120",
-      placeholder: "Add a model by name", "aria-label": "Add a model by name, for example DeepSeek-V4.1-Flash", "aria-describedby": "disc-add-help disc-add-msg" });
-    input.value = D.addName || "";
-    input.addEventListener("input", function () { D.addName = input.value; });
-    const go2 = btn(running ? "Looking…" : "Add", null, { type: "submit", icon: running ? "st-running" : "plus", id: "disc-add-go",
-      tip: "Looks the name up in the sources the scan uses and checks every version it finds against this Spark's memory. Capital letters, dashes and spaces make no difference. Nothing is installed or recorded." });
-    lock(go2, running);
-    if (running) go2.querySelector(".ic").classList.add("spin");
-    const form = h("form", { class: "add-model", novalidate: true, "aria-label": "Add a model by name" },
-      h("div", { class: "row nowrap add-model-row" }, input, go2),
-      h("span", { class: "vh", id: "disc-add-help" }, "Looks the name up in the sources the scan uses: NVIDIA's recipe catalog, the configured shortlist and the trusted publishers on the Hugging Face Hub. "
-        + "Every version it finds is checked against this Spark's memory and ranked like a scan result. Nothing is installed or recorded."),
-      h("p", { class: "form-msg", id: "disc-add-msg", role: "alert" }, D.addError || ""));
-    form.addEventListener("submit", function (ev) { ev.preventDefault(); addByName(input.value); });
-    swap(U.addHost, [form]);
-  }
-  async function addByName(raw) {
-    const D = state.disc, name = String(raw || "").replace(/\s+/g, " ").trim();
-    if (taskRunning("discovery-by-name") || D.addBusy) return;
-    D.addName = name;
-    if (!name) { D.addError = "Enter the name of a model, for example DeepSeek-V4.1-Flash."; renderAddForm(); const f = document.getElementById("disc-add-name"); if (f) f.focus(); return; }
-    D.addBusy = true; D.addError = null; D.lastAdd = null; D.addFor = name;
-    renderAddForm();
-    let refused = false;
-    try {
-      const r = (await api("/api/discovery/add", { method: "POST", body: { name: name, dry_run: true } })) || {};
-      if (r.task && (r.started || r.status === "already running")) noteTaskStarted(String(r.task));
-      if (!r.started) notify("info", "A lookup by name is already running; this page is following it.");
-      ui.disc.tab = "scans";
-    } catch (err) {
-      if (isAuth(err)) { D.addBusy = false; return; }
-      refused = true;
-      // A Spark that has not been updated yet has no such address: say that, not "not found".
-      D.addError = err.status === 404 || err.status === 405 ? "This Spark runs an earlier version, which cannot add a model by name. Update it in Software updates."
-        : err.status === 400 ? String(err.message) : "The lookup could not be started: " + errText(err);
-      D.addFor = null;
-    }
-    D.addBusy = false;
-    renderDiscovery();
-    if (refused) { const f = document.getElementById("disc-add-name"); if (f) f.focus(); }
-  }
-  // What the last lookup from this page found, or that it found nothing: said here, where the name was typed.
-  function addOutcome() {
-    const D = state.disc, running = taskRunning("discovery-by-name") || D.addBusy, r = D.lastAdd, b = r && r.by_name ? r.by_name : null;
-    if (running) return loading("Looking up “" + (D.addFor || D.addName || "the name") + "”…");
-    if (!b) return null;
-    if (b.status === "found") return callout(b.fit === 0 ? "warn" : "ok", h("p", null, String(b.message || "Added by name.")));
-    const tries = Array.isArray(b.suggestions) ? b.suggestions.map(String) : [], out2 = Array.isArray(b.outside_trusted_list) ? b.outside_trusted_list.map(String) : [];
-    return callout(b.status === "unreachable" ? "bad" : "warn", [
-      h("p", null, h("strong", null, b.status === "unreachable" ? "The lookup could not be done. " : "No match. "), String(b.message || "")),
-      tries.length ? h("div", { class: "row wrap suggest-row" }, h("span", { class: "small" }, "Close matches:"),
-        tries.map(function (id) { return btn(id, function () { state.disc.addName = id; addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
-      out2.length ? h("p", { class: "small" }, h("span", { class: "tipped", tabindex: "0", "data-tip": "They were not evaluated. Trusted publishers are listed in config/trusted_sources.yaml on the Spark." }, "Under untrusted publishers: "), out2.join(", ")) : null]);
   }
   async function startScan() {
     const b = document.getElementById("scan-run");
@@ -299,7 +242,7 @@
     const U = ui.disc, D = state.disc;
     if (!U) return;
     renderScanControls();
-    renderAddForm();
+    renderFind();
     const list = modelList(), scans = D.scans ? D.scans.length : undefined;
     const key = [list.length, scans].join("|");
     if (key !== U.tabsKey || !U.bar) {
@@ -345,8 +288,8 @@
       STATE_PATH.map(function (s, i) { return [i ? icon("chev-right", "pipe-sep") : null, cell(s, statusOf("modelState", s).label, counts[s] || 0, "Next: " + PIPELINE_STEP[s])]; }),
       h("span", { class: "pipe-gap" }), cell("off", "Off the path", off, "Rejected or quarantined. Only an approver can return a model to discovered.")));
     if (!list.length) {
-      out.push(h("div", { class: "card" }, emptyState({ icon: "discovery", title: "No candidates yet", text: "Scan the sources, or add a model by name.",
-        actions: [btn("Scan sources", startScan, { cls: "sm primary", icon: "scan" })] })));
+      out.push(h("div", { class: "card" }, emptyState({ icon: "discovery", title: "No candidates yet", text: "Find a model, or scan the sources.",
+        actions: [btn("Scan sources", startScan, { cls: "sm", icon: "scan" })] })));
       return;
     }
     const shown = list.filter(function (m) { return !U.stage || (U.stage === "off" ? (m.state === "rejected" || m.state === "quarantined") : m.state === U.stage); });
@@ -364,7 +307,7 @@
       rows: shown.map(function (m) {
         const f = riskFlags(m), r = m.resources || {}, e = r.estimate, rec = recs.find(function (c) { return c.model_id === m.model_id; }), b = m.benchmark, pv = profileVerdict(m.profile);
         const flags = [];
-        if (f.trust) { const ts = statusOf("trust", f.trust); flags.push(st(ts.kind, ts.label, "Publisher trust tier from the trusted-sources list.")); }
+        if (f.trust) { const ts = statusOf("trust", f.trust); flags.push(st(ts.kind, ts.label, ((m.metadata || {}).assessment || {}).publisher ? "Publisher: " + m.metadata.assessment.publisher.why + "." : "Who published it.")); }
         if (f.license.length) flags.push(st("warn", "License", f.license.join("\n")));
         if (f.security.length) flags.push(st("warn", plural(f.security.length, "security note"), f.security.join("\n")
           + (m.profile && m.profile.security_notes ? "\nThe documentation scan recorded " + plural(m.profile.security_notes, "note") + " more; see the cookbook." : "")));
@@ -389,6 +332,10 @@
       const b = scan.by_name || {};
       return "“" + String(b.query || "?") + "” · " + when + " · " + (n ? plural(n, "version") : b.status === "unreachable" ? "sources not reachable" : "nothing matched");
     }
+    if (scan.kind === "by_need") {
+      const q = String((scan.by_need || {}).query || "?");
+      return "“" + (q.length > 60 ? q.slice(0, 60).replace(/\s+\S*$/, "") + "…" : q) + "” · " + when + " · " + (n ? n + " recommended" : "nothing recommended");
+    }
     return "Scan #" + scan.id + " · " + when + " · " + plural(n, "candidate") + (scan.dry_run ? "" : " · recorded");
   }
   // Does it fit? For a model added by name the figures are shown as well, and a GGUF repository lists each of its packings with its own answer.
@@ -411,15 +358,15 @@
     return h("div", { class: "cell-main" }, mark, h("span", { class: "cell-sub num" }, fnum(m.required_total_gb, 0) + " of " + fnum(m.device_gb, 0) + " GiB"));
   }
   function scanBody(scan) {
+    if (scan.kind === "by_need") return (scan.shortlist || []).length ? needResults(scan, false) : [h("p", { class: "small" }, String((scan.by_need || {}).message || "Nothing was recommended."))];
     const list = Array.isArray(scan.shortlist) ? scan.shortlist : [], notes = Array.isArray(scan.notes) ? scan.notes : [];
     const named = scan.kind === "by_name", b = named ? (scan.by_name || {}) : null;
-    const tries = b && Array.isArray(b.suggestions) ? b.suggestions.map(String) : [], out2 = b && Array.isArray(b.outside_trusted_list) ? b.outside_trusted_list.map(String) : [];
+    const tries = b && Array.isArray(b.suggestions) ? b.suggestions.map(String) : [];
     return [
       scan.dry_run ? null : h("div", { class: "row wrap" }, st("warn", "Candidates were recorded as discovered")),
       b && b.message && b.status !== "found" ? h("p", { class: "small" }, String(b.message)) : null,
       tries.length ? h("div", { class: "row wrap suggest-row" }, h("span", { class: "small" }, "Close matches:"),
-        tries.map(function (id) { return btn(id, function () { state.disc.addName = id; addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
-      out2.length ? details("scan-out-" + idOf(scan.id), plural(out2.length, "more") + " under untrusted publishers, not evaluated", function () { return ul(out2, "tight small"); }) : null,
+        tries.map(function (id) { return btn(id, function () { fmOpen("name"); addByName(id); }, { cls: "sm", tip: "Look this one up instead." }); })) : null,
       notes.length ? details("scan-notes-" + idOf(scan.id), plural(notes.length, "note"), function () { return ul(notes.map(String), "tight small"); }) : null,
       list.length
         ? table({ caption: "Shortlist of scan " + scan.id, key: "scan-" + idOf(scan.id), plain: true, bare: true,
@@ -442,7 +389,7 @@
                 h("div", { class: "cell-main" }, h("span", { class: "cell-title" }, String(c.model_id)),
                   h("span", { class: "cell-sub" }, [funit(c.size_gb, "GB", 1), c.license ? String(c.license) : null].filter(Boolean).join(" · ")),
                   details("why-" + key, "Details", more)),
-                fnum(c.score, 3), c.added_by_name ? fitCell(c, key) : (c.fits_128gb ? st("ok", "Fits") : st("bad", "Does not fit")), statusEl("trust", c.publisher_trust),
+                fnum(c.score, 3), c.added_by_name ? fitCell(c, key) : (c.fits_128gb ? st("ok", "Fits") : st("bad", "Does not fit")), statusEl("trust", c.publisher_trust, ((c.assessment || {}).publisher || {}).why || null),
                 c.registry_state ? statusEl("modelState", c.registry_state) : h("span", { class: "muted" }, "Not registered"),
                 evalCell(c)];
             }) })
@@ -452,21 +399,19 @@
     const id = String(c.model_id), rec = evalRec(id), far = ["awaiting_approval", "approved", "active"].indexOf(c.registry_state) >= 0;
     if (far) return linkBtn(null, "Open in registry", function () { go("models", id); });
     if (rec && (EVAL_ACTIVE.indexOf(rec.phase) >= 0 || ["prepared", "no_recipe", "sources"].indexOf(rec.phase) >= 0)) return st("run", EVAL_ACTIVE.indexOf(rec.phase) >= 0 ? (rec.phase === "searching" ? "Searching" : "Evaluating") : "Your decision");
-    if (!c.fits_128gb || state.disc.evalsMissing || c.registry_state === "rejected" || c.registry_state === "quarantined") return null;
+    if (!c.fits_128gb || (c.standing || {}).kind === "bad" || (c.assessment || {}).site || ((c.assessment || {}).blocking || []).length || state.disc.evalsMissing || c.registry_state === "rejected" || c.registry_state === "quarantined") return null;
     return btn("Evaluate…", function (b) { evalPrepare(id, b); }, { cls: "sm", icon: "play", id: "eval-" + idOf(id),
       tip: "Records " + id + " and checks it (nothing is downloaded), then asks you once before it downloads, stages and benchmarks it." });
   }
   function discScans(out) {
     const D = state.disc, running = taskRunning("discovery"), last = D.last;
-    const added = addOutcome();
-    if (added) out.push(added);
     if (running) out.push(loading("Scanning the sources…"));
     else if (last) out.push(muted("Last scan: " + (last.candidates === undefined ? "?" : last.candidates) + " ranked, " + (last.recorded_as_discovered || 0) + " recorded, " + (last.installed || 0) + " installed."));
     if (!D.scans) { out.push(D.error ? errorBox("Could not load the scans: " + D.error, loadDiscovery) : h("div", { class: "card" }, skeleton(4))); return; }
     if (D.error) out.push(staleBox("The last refresh failed: " + D.error));
     if (!D.scans.length) {
       out.push(h("div", { class: "card" }, emptyState({ icon: "scan", title: "No scans yet", text: "A scan ranks candidate models against this device's memory. It changes nothing.",
-        actions: [btn("Scan sources", startScan, { cls: "primary", icon: "scan" })] })));
+        actions: [btn("Scan sources", startScan, { cls: "sm", icon: "scan" })] })));
       return;
     }
     D.scans.forEach(function (scan, i) {
