@@ -38,6 +38,7 @@ import ooxml         # noqa: E402
 import pdf           # noqa: E402
 import proc          # noqa: E402
 import textio        # noqa: E402
+import video         # noqa: E402
 from textio import DocWriter, OutputFull, clip   # noqa: E402
 
 VERSION = 2
@@ -274,8 +275,13 @@ def dispatch(path: str, name: str, what: dict, w: DocWriter, doc: dict, opts: di
         return "e-book reader", misc.epub(path, w), "read"
     if kind == "archive":
         return _archive(path, name, fmt, w, doc, opts)
+    if kind == "video":
+        if video.available():
+            return video.read(path, w, opts)
+        w.note("this Spark cannot open videos yet: its video tool is not installed; the file is kept as it is")
+        return "", {}, "stored"
     what_it_is = detect.label(fmt) + "s" if fmt else "files of this kind"
-    w.note(f"nothing on this Spark reads {what_it_is}; the file is kept as it is, and code in the sandbox can open it")
+    w.note(f"nothing on this Spark reads {what_it_is}; the file is kept as it is")
     return "", {}, "stored"
 
 
@@ -297,7 +303,7 @@ def read_one(doc: dict, out_dir: str, opts: dict) -> dict:
     except OutputFull:
         w.note(f"extraction stopped after {w.pos >> 20} MB of text (ingest.max_extracted_gb_per_document, or the room left on the disk)")
         status = "partial"
-    except (ooxml.Unreadable, pdf.PdfError, office.ConvertError, proc.ToolFailed) as exc:
+    except (ooxml.Unreadable, pdf.PdfError, office.ConvertError, video.VideoError, proc.ToolFailed) as exc:
         w.note(str(exc))
         status = "partial" if w.pos else "stored"
     except MemoryError:
@@ -425,6 +431,12 @@ def render(request: dict) -> int:
                 rel = f"pages/p-{n:04d}.jpg"
                 if pdf._usable(os.path.join(out, rel)) or images.view(path, fmt, os.path.join(out, rel), pixels, frame=n):
                     done[n] = rel
+        elif kind == "video":
+            if not video.available():
+                say(error="the video tool is not installed")
+                return 0
+            say(moments=video.shots(path, [float(t) for t in (request.get("times") or [0])][:20], out, pixels, str(request.get("part") or "")))
+            return 0
         elif kind in ("document", "spreadsheet", "presentation") or fmt in ("html", "svg"):
             shown = os.path.join(out, "view.pdf")
             if not pdf._usable(shown):

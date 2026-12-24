@@ -43,7 +43,8 @@
       W.listHost = rowKeys(h("div", { class: "ws-list", hidden: true }));
       // The graph is the page. The composer lies over its lower edge, always in reach; the graph is fitted above it.
       W.ask = h("div", { class: "ws-ask", role: "status" });
-      W.dock = h("div", { class: "ws-dock" }, W.ask, W.composer.el);
+      W.askTool = h("div", { class: "ws-ask", role: "status" });
+      W.dock = h("div", { class: "ws-dock" }, W.askTool, W.ask, W.composer.el);
       W.stage = h("div", { class: "ws-stage" }, W.canvas, W.listHost, W.dock);
       put(root, W.headHost, W.toolbar, W.stage);
       wsBindCanvas();
@@ -116,6 +117,7 @@
     }
     renderWorkspace();
     deskWatch(W.detail, W.run, W.ask);
+    abilityWatch(W.detail, W.askTool);
     if (W.ended && W.ended === W.job && W.detail) wsAnnounce(W.detail);
     if (state.token && !document.hidden && state.view === "workspace" && (jobActive(W.detail) || list.some(jobActive))) {
       jobTimer = setTimeout(function () { jobTimer = null; loadWorkspace(); }, JOB_POLL_MS);

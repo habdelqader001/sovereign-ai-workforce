@@ -32,6 +32,7 @@ class Shared:
         self.evidence = ""
         self.whole: set[str] = set()                # documents whose full content is in the evidence
         self.searched = False
+        self.saved: list[str] = []                  # pictures taken from the documents: "a.jpg (clip.mov at 2:50)"
 
     # -- calls that need not run twice --------------------------------------------------------------
     @staticmethod
@@ -52,6 +53,10 @@ class Shared:
         if not out["ok"]:
             return
         self.said.append(out["output"])
+        self.searched = self.searched or bool(name == "view_document" and out["meta"].get("at"))       # in a video, looking is searching
+        if out["meta"].get("picture_file"):
+            where = out["meta"].get("at") or f"page {out['meta'].get('page') or 1}"
+            self.saved.append(f"{out['meta']['picture_file']} ({out['meta'].get('doc_id')} at {where})")
         if key:
             self.answers[key] = out
         if name in COMPUTES and not (name == "run_python" and out["meta"].get("exit_code")):
@@ -120,6 +125,12 @@ class Shared:
                 return f"{head}, complete:\n{got[0]}"
         text, _ = docs.describe(doc_id)
         text = text.split("For code in the sandbox:")[0].rstrip()
+        if entry.get("kind") == "video" and entry.get("paged"):
+            seen = [(p["label"], docs.overlay(doc_id, p["n"])) for p in docs.parts(doc_id)["parts"]]
+            told = [(at, " ".join(t.split())) for at, t in seen if t]
+            each = max(120, (max(room, 12000) - len(text)) // max(1, len(told)))
+            return (head + "\n" + text + "\nWhat the pictures show, by a model that looked at each one (it can be wrong: look again before you rely on it):\n"
+                    + "\n".join(f"  {at}  {t[:each]}" for at, t in told) + "\n(view_document with `at` looks at any other moment)")
         cut = text[: max(400, room - 200)]
         return head + "\n" + (cut if len(cut) == len(text) else cut.rsplit("\n", 1)[0] + "\n…") + "\n(not shown in full: search_documents finds a passage, read_document reads it)"
 

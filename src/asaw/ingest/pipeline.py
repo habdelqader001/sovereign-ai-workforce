@@ -25,6 +25,7 @@ import json
 import os
 import shutil
 import stat
+import tempfile
 import threading
 import time
 import uuid
@@ -47,7 +48,8 @@ STAGING = ".box"                     # under _extracted: where a sandbox writes 
 # Read without a format parser (see box/main.py LIGHT). Their reading is not kept in the cache: it costs
 # nothing to repeat, and they share a sandbox.
 LIGHT_KINDS = {"text", "code", "notebook", "binary", "audio", "video"}
-VISUAL_EXT = {"pdf", "png", "jpg", "jpeg", "jpe", "gif", "bmp", "tif", "tiff", "webp", "zip", "tar", "tgz", "gz", "bz2", "xz",
+VIDEO_EXT = {"mp4", "m4v", "mov", "mkv", "webm", "avi"}
+VISUAL_EXT = VIDEO_EXT | {"pdf", "png", "jpg", "jpeg", "jpe", "gif", "bmp", "tif", "tiff", "webp", "zip", "tar", "tgz", "gz", "bz2", "xz",
               "eml", "docx", "pptx", "xlsx", "doc", "ppt", "xls", "odt", "odp", "ods", "rtf"}
 VISUAL_MAGIC = (b"%PDF-", b"\x89PNG", b"\xff\xd8\xff", b"GIF8", b"II*\x00", b"MM\x00*", b"BM", b"PK\x03\x04", b"\x1f\x8b",
                 b"\xd0\xcf\x11\xe0")
@@ -76,7 +78,7 @@ def may_need_vision(data_dir: Path) -> bool:
                 head = os.read(fd, 16)
             finally:
                 os.close(fd)
-            if head.startswith(VISUAL_MAGIC) or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
+            if head.startswith(VISUAL_MAGIC) or head[4:8] == b"ftyp" or (head[:4] == b"RIFF" and head[8:12] == b"WEBP"):
                 return True
     finally:
         os.close(dfd)
@@ -101,6 +103,7 @@ def box_options(data_dir: Path, **more: Any) -> dict[str, Any]:
         "pdf_layout": str(cfg.get("ingest.pdf_text", "layout")).lower() != "flow",
         "render_eager": int(cfg.get("ingest.pictures.pages_per_document_at_start", 20)),
         "page_pixels": int(cfg.get("ingest.pictures.page_pixels", 1800)),
+        "frames": int(cfg.get("ingest.video.pictures", 40)), "frame_pixels": int(cfg.get("ingest.video.pixels", 1568)),
         "archive_depth": int(cfg.get("ingest.archives.depth", 2)), "archive_max_members": int(cfg.get("ingest.archives.max_files", 5000)),
         "archive_max_bytes": int(min(float(cfg.get("ingest.archives.max_unpacked_gb", 20)) * (1 << 30), room)),
         "max_output_bytes": int(min(float(cfg.get("ingest.max_extracted_gb_per_document", 8)) * (1 << 30), room)),
@@ -383,6 +386,18 @@ def _tree(data_dir: Path, documents: dict[str, dict[str, Any]]) -> int:
     return made
 
 
+def opens(data_dir: Path, name: str) -> str | None:
+    """Can the video tool take a picture from this file? None, or what is wrong."""
+    with tempfile.TemporaryDirectory(prefix=".try-", dir=data_dir.parent) as folder:
+        try:
+            res = toolbox.run("render", {"file": toolbox.BoxPath("in", name), "kind": "video", "format": "", "out": toolbox.BoxPath("out"), "times": [0.5, 0], "pixels": 320, "timeout": 100},
+                              data_dir, Path(folder), timeout=120, video=True)
+        except (toolbox.ToolboxError, toolbox.Cancelled) as exc:
+            return str(exc)
+    said = res["lines"][-1] if res["lines"] else {}
+    return None if said.get("moments") else str(said.get("error") or "no picture could be taken from it")
+
+
 def _sources(data_dir: Path) -> dict[str, str]:
     try:
         data = json.loads(safefiles.read_file(data_dir, SOURCES, 64 << 20))
@@ -391,8 +406,9 @@ def _sources(data_dir: Path) -> dict[str, str]:
     return {k: scrub(v, 400) for k, v in data.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(data, dict) else {}
 
 
-def prepare(data_dir: Path, event: Callable[[dict[str, Any]], None], cancel: Callable[[], bool]) -> dict[str, Any]:
-    """Steps 1 to 4 for the documents in `data_dir`. Returns a summary; the manifest is on disk afterwards."""
+def prepare(data_dir: Path, event: Callable[[dict[str, Any]], None], cancel: Callable[[], bool], abilities: Any = None) -> dict[str, Any]:
+    """Steps 1 to 4 for the documents in `data_dir`. Returns a summary; the manifest is on disk afterwards. `abilities`
+    (abilities.session.RunAbilities) asks the user when a video is among them and nothing here opens one."""
     cfg = settings()
     started = time.monotonic()
     deadline = started + float(cfg.get("ingest.max_seconds", 3600))
@@ -455,6 +471,7 @@ def prepare(data_dir: Path, event: Callable[[dict[str, Any]], None], cancel: Cal
         rounds += 1
         # 2. what is each file?
         kinds: dict[str, bool] = {}
+        videos: set[str] = set()
         try:
             res = toolbox.run("classify", {"in": toolbox.BoxPath("in"), "docs": [{"id": d["id"], "original": d["original"]} for d in pending]},
                               data_dir, None, timeout=min(300.0, left()), cancel=cancel, max_lines=len(pending) + 8)
@@ -462,8 +479,15 @@ def prepare(data_dir: Path, event: Callable[[dict[str, Any]], None], cancel: Cal
             for line in res["lines"]:
                 if line.get("event") == "kind" and isinstance(line.get("id"), str) and line.get("kind") in KINDS:
                     kinds[line["id"]] = line.get("light") is True and line["kind"] in LIGHT_KINDS | {"image"}
+                    if line["kind"] == "video":
+                        videos.add(line["id"])
         except toolbox.ToolboxError as exc:
             fail(f"the files could not be looked at together ({exc}); each one is read on its own")
+        if videos:
+            asked = time.monotonic()
+            if toolbox.video_ready() or (abilities is not None and abilities.need("video", "Among the files: " + ", ".join(sorted(videos)[:3]) + ".", test=lambda: opens(data_dir, sorted(videos)[0]))):
+                kinds.update({i: False for i in videos})                # each in a sandbox of its own, where the video tool is
+            deadline += time.monotonic() - asked                       # the wait for a person is not reading time
         light = [d for d in pending if kinds.get(d["id"]) is True]
         heavy = [d for d in pending if kinds.get(d["id"]) is not True]
 
@@ -502,7 +526,7 @@ def prepare(data_dir: Path, event: Callable[[dict[str, Any]], None], cancel: Cal
                        "options": box_options(data_dir, workers=1)}
             try:
                 toolbox.run("ingest", request, data_dir, out, timeout=min(left(), file_timeout(d["bytes"]) + 90),
-                            on_line=lambda line: report(line, d), cancel=cancel, max_lines=16, min_free_bytes=floor)
+                            on_line=lambda line: report(line, d), cancel=cancel, max_lines=16, min_free_bytes=floor, video=d["id"] in videos)
             except toolbox.ToolboxError as exc:
                 d["missing"] = f"this file could not be read: {exc}"
             _adopt(out, d["id"], extracted)
@@ -577,7 +601,7 @@ def keep(docset: DocumentSet) -> None:
         return
     for doc_id in docset.ids():
         entry = docset.entry(doc_id)
-        if (entry.get("sha256") and entry.get("kind") not in LIGHT_KINDS | {"archive"} and not entry.get("members")
+        if (entry.get("sha256") and entry.get("kind") not in (LIGHT_KINDS - {"video"}) | {"archive"} and not entry.get("members")
                 and entry.get("status") in ("read", "visual")):
             cache.store(entry["sha256"], entry.get("original") or doc_id, doc_id, docset.extracted)
 
@@ -599,7 +623,7 @@ def ready(ctx: Any, served_model_name: str | None, job_cancelled: type[BaseExcep
         return bool(ctx.cancelled()) if hasattr(ctx, "cancelled") else False
 
     try:
-        summary = prepare(ctx.data_dir, event, cancel)
+        summary = prepare(ctx.data_dir, event, cancel, getattr(getattr(ctx, "tools", None), "abilities", None))
         docset = DocumentSet(ctx.data_dir)
         viewer = Viewer(ctx, docset, served_model_name)
         pictures = viewer.read_at_start(event, cancel) if summary["pictures"] else {"engine": viewer.name, "pages_read": 0, "pages_left_for_later": 0, "failed": 0}

@@ -16,6 +16,9 @@ is the documented alternative. Every execution gets a throwaway container with:
   /tmp   (tmpfs, noexec)
 
 No Docker socket, no GPU, no home directory, no host paths beyond those two mounts.
+
+The image is the pinned base image, or the one built from it when abilities were added (see abilities/). A run that was
+allowed to write tools of its own executes its scripts in its own container, which is boxed in the same way.
 """
 from __future__ import annotations
 
@@ -32,6 +35,7 @@ from ..logging_utils import get_logger, log
 from . import safefiles
 
 logger = get_logger("sandbox")
+WITH_TOOLS = "import runpy, sys; sys.path.insert(0, '/tools'); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 
 
 class SandboxError(RuntimeError):
@@ -44,6 +48,11 @@ class SandboxRunner:
         self.image = str(self.cfg.get("sandbox.image", "python:3.12-slim"))
 
     def image_ref(self) -> str:
+        """The image scripts run in: with the added abilities when there are any."""
+        from ..abilities import setup
+        return setup.image() or self.base_ref()
+
+    def base_ref(self) -> str:
         """Prefer the digest pinned at bootstrap so the sandbox image cannot drift."""
         pin = self.cfg.var_dir / "sandbox_image.json"
         if pin.exists():
@@ -55,14 +64,18 @@ class SandboxRunner:
                 pass
         return self.image
 
-    def available(self) -> bool:
-        res = subprocess.run(["docker", "image", "inspect", self.image_ref()], capture_output=True, text=True)
+    def available(self, base: bool = False) -> bool:
+        res = subprocess.run(["docker", "image", "inspect", self.base_ref() if base else self.image_ref()], capture_output=True, text=True)
         return res.returncode == 0
 
     def base_command(self, name: str, workspace: Path, data_dir: Path) -> list[str]:
+        return self.box(name, workspace, data_dir)
+
+    def box(self, name: str, workspace: Path, data_dir: Path, keep: bool = False, more: list[str] | tuple = ()) -> list[str]:
+        """The container and everything it may not do. With `keep` it goes on running, for a run's own tools."""
         c = self.cfg
         return [
-            "docker", "run", "--rm", "--name", name,
+            "docker", "run", "-d" if keep else "--rm", "--name", name,
             "--network", "none",
             "--read-only",
             "--cap-drop", "ALL",
@@ -77,12 +90,13 @@ class SandboxRunner:
             "-v", f"{workspace}:/workspace:rw",
             "-w", "/workspace",
             "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-e", "PYTHONUNBUFFERED=1",
-            "--label", "asaw.sandbox=true",
+            *(() if keep else ("--label", "asaw.sandbox=true")), *more,
             self.image_ref(),
         ]
 
     def run_python(self, code: str, workspace: Path, data_dir: Path, timeout_s: int | None = None,
-                   max_output: int = 8000) -> dict[str, Any]:
+                   max_output: int = 8000, inside: str | None = None) -> dict[str, Any]:
+        """Run a script in a container of its own, or `inside` a run's container, where its own tools can be imported."""
         workspace = workspace.resolve()
         data_dir = data_dir.resolve()
         if not workspace.is_dir() or not data_dir.is_dir():
@@ -107,7 +121,9 @@ class SandboxRunner:
             except safefiles.UnsafePath as exc:
                 raise SandboxError(f"could not place the script ({exc}); nothing was run") from exc
             name = f"asaw-sbx-{uuid.uuid4().hex[:10]}"
-            cmd = self.base_command(name, workspace, data_dir) + ["python", "-I", "-B", f"/workspace/.run/{script_name}"]
+            script = f"/workspace/.run/{script_name}"
+            cmd = (["docker", "exec", inside, "timeout", "-s", "KILL", str(limit), "python", "-I", "-B", "-c", WITH_TOOLS, script] if inside
+                   else self.base_command(name, workspace, data_dir) + ["python", "-I", "-B", script])
             started = time.monotonic()
             timed_out = False
             try:
@@ -115,8 +131,11 @@ class SandboxRunner:
                 code_, out, err = res.returncode, res.stdout, res.stderr
             except subprocess.TimeoutExpired as exc:
                 timed_out = True
-                subprocess.run(["docker", "kill", name], capture_output=True, text=True)
+                if not inside:
+                    subprocess.run(["docker", "kill", name], capture_output=True, text=True)
                 code_, out, err = 124, (exc.stdout or b"").decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""), "timed out"
+            if inside and code_ == 137 and time.monotonic() - started >= limit - 0.5:                             # `timeout` ended it: the container goes on, the script does not
+                timed_out, code_, err = True, 124, "timed out"
             duration = round(time.monotonic() - started, 2)
         finally:
             try:

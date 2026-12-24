@@ -44,6 +44,10 @@ What protects what, and what does not. To report a weakness, see [Reporting](#re
   it, or swap a whole folder for a link. The host therefore never follows one: it opens a job folder
   as itself, opens files relative to it by plain name, writes only to regular files, and reads or
   serves only regular files of at most 20 MB (`src/asaw/sandbox/safefiles.py`).
+- **Added tools** come only from a fixed list (Debian and PyPI, pinned versions). The video and document tools come with
+  the installation; any later one needs an approver's yes. They run in the sandbox, without network.
+- **Tools a run writes for itself** need an approver's yes, stay in that run's own container, and are deleted with the run.
+  No run can change the app itself.
 - **Parser sandbox.** Reading a file someone uploaded means running parsers (poppler, LibreOffice,
   an imaging library, ZIP and XML readers) over bytes nobody here wrote. They run in throwaway
   containers: no network, read-only root file system, no capabilities, non-root, PID/memory/CPU

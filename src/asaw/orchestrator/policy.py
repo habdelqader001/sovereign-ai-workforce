@@ -61,9 +61,11 @@ def check_tool_call(call: dict[str, Any], offered: dict[str, ToolSpec], role: st
         val = args.get(key)
         if isinstance(val, str) and (val.startswith(("/", "~")) or ".." in val or "\x00" in val):
             return PolicyDecision(allowed=False, reason=f"argument '{key}' tries to leave the permitted folder", tool=name)
-    if name == "run_python":
+    if name in ("run_python", "build_tool"):
         for pattern, what in _FORBIDDEN_CODE:
-            if pattern.search(args.get("code", "")):
+            if name == "build_tool" and what in ("spawning processes", "dynamic loading", "destructive file operations"):
+                continue                                   # a tool the user is shown first; its container has no network and holds nothing else
+            if pattern.search(args.get("code", "") + "\n" + args.get("test", "")):
                 return PolicyDecision(allowed=False, reason=f"code refused before execution: {what} is not permitted", tool=name)
     if name == "web_fetch" and not settings().get("web_research.enabled", False):
         return PolicyDecision(allowed=False, reason="web research is disabled by policy", tool=name)

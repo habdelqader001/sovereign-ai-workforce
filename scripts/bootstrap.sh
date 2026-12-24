@@ -48,6 +48,7 @@ fi
 SBX="$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}' | cut -d@ -f2)"
 printf '{"image": "python:3.12-slim", "digest": "%s"}\n' "$SBX" > var/sandbox_image.json
 echo "      pinned python:3.12-slim@${SBX:0:19}..."
+.venv/bin/python -m asaw.abilities.setup 2>/dev/null || true                  # a run asks for them later when this did not work
 
 echo "[5/7] Baseline inference artifacts"
 NEED=0

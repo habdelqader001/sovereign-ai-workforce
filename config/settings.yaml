@@ -110,6 +110,10 @@ ingest:                      # reading the documents of a job (src/asaw/ingest)
     pages_at_start: 60       # pages read before the agents start, for all documents of the job ...
     pages_per_document_at_start: 20   # ... and for one document
     pages_on_request: 80     # further pages read (or looked at) when a tool asks, per job
+  video:                     # needs the video tool (see abilities)
+    pictures: 40             # taken over the length of a video, at most; any other moment on request
+    pixels: 1568             # longer side of such a picture
+    cpus: 8                  # opening a video in 4K is slow work
   index:
     max_text_mb_per_document: 8192    # text beyond this is not searchable, only readable by position; 0 = no limit
                                       # (measured on this Spark: 2.7 GB of text indexed in 47 s)
@@ -122,6 +126,7 @@ budgets:
   max_steps_per_subtask: 8
   job_wall_clock_s: 2400
   job_token_budget: 600000
+  video_token_budget: 1000000        # for a run that makes a file from a video
   max_model_switches: 1
   max_tool_output_chars: 12000
   thinking_min_output_tokens: 8192   # reasoning shares the output budget; smaller values can leave no room for the answer
@@ -155,6 +160,12 @@ sandbox:
   pids: 128
   timeout_s: 60
   tmpfs_mb: 64
+
+abilities:                   # tools that can be added to the sandbox when a run needs one (src/asaw/abilities)
+  enabled: true              # false: nothing can be added; a run says what it could not do
+  own_tools: true            # may a run write tools of its own, after asking; they live in its own container and go with it
+  decision_wait_s: 1800      # how long a run waits for an answer before it finishes without the tool
+  build_timeout_s: 1800
 
 desktop:                     # computer use: a throwaway desktop for a run that needs programs or web pages (src/asaw/desktop)
   enabled: false             # false: no run gets a desktop, whatever it asks for

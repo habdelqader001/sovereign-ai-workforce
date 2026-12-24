@@ -118,6 +118,20 @@ pages, also offers a "hold for review" option, a folder on the Spark and the bui
   Figures, conclusions and what a written file says are not checked. The invoice-review example is
   the workflow with full verification.
 
+## When a run lacks a tool
+
+The run stops and asks, for example: *I can't open videos yet. I can add a video tool (ffmpeg).*
+
+- **Add it and continue**: the tool is downloaded, tested, and stays for later runs. The wait does not count as run time.
+- **Finish without it**: the answer says what is missing.
+- **Stop**: the run ends.
+
+A run can also ask to write a tool of its own. You see the code first. It works only in that run's own container, without
+network, and is deleted with the run.
+
+**Spark health**, **Tools for runs** lists the tools and adds or removes them. What a run could not do stands above its
+answer, with a report to copy for a developer.
+
 ## Computer use
 
 A preview. It is off until `desktop.enabled` is set in `config/settings.yaml` and the desktop's image is built with `src/asaw/desktop/image/build.sh`.
@@ -307,7 +321,8 @@ Before the agents start, every document of a run is read on the Spark (the "Read
 | `.doc`, `.xls`, `.ppt`, `.rtf`, OpenDocument, `.xlsb` | LibreOffice converts, then as above | as above |
 | ZIP, tar (`.gz`, `.bz2`, `.xz`), e-mail `.eml` | unpacked; each file or attachment becomes a document of its own | as its own type |
 | HTML, EPUB, Jupyter notebooks | built-in readers | text with headings and tables; cells and their outputs |
-| Anything else (audio, video, HEIC, 7z, RAR, iWork, programs, encrypted files) | kept as it is | listed as "not readable"; code in the sandbox can still open the file |
+| Videos (MP4, MOV, MKV, WebM, AVI) | ffmpeg takes up to 40 pictures over the length, the vision model says what each shows | what happens when, the length, where nothing moves, how many different pictures per second it shows; agents can look at any other moment. The sound is not transcribed |
+| Anything else (audio, HEIC, 7z, RAR, iWork, programs, encrypted files) | kept as it is | listed as "not readable" |
 
 - **The type is decided by the content**, the name only refines it: `scan.txt` that starts with
   `%PDF` is read as a PDF.
@@ -339,6 +354,6 @@ Before the agents start, every document of a run is read on the Spark (the "Read
   anything that was not. Model calls that read pictures are audited like every other call; the
   trace records a picture by size and hash, not the picture itself.
 
-Not done: audio and video are not transcribed; a password-protected file is not opened; pictures
+Not done: sound is not transcribed; a password-protected file is not opened; pictures
 inside Word and PowerPoint files are named in the text but only seen through `view_document`,
 which shows a page as LibreOffice lays it out.

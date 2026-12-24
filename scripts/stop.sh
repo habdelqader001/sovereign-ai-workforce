@@ -52,6 +52,7 @@ case "$MODE" in
     stop_model
     docker ps -aq --filter label=asaw.sandbox=true | xargs -r docker rm -f >/dev/null 2>&1 || true
     docker ps -aq --filter label=asaw.ingest=true | xargs -r docker rm -f >/dev/null 2>&1 || true     # the document parsers' sandboxes
+    docker ps -q --filter label=asaw.run | xargs -r docker stop -t 1 >/dev/null 2>&1 || true                  # tools a run wrote stay with the run
     echo "sandbox containers cleared"
     ;;
   *) echo "usage: scripts/stop.sh [--model|--all]"; exit 2 ;;

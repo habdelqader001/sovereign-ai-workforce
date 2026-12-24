@@ -10,8 +10,10 @@ never run through the parsers (the benchmark cases) is treated as plain text fil
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
+import struct
 import re
 import socket
 import stat
@@ -22,16 +24,21 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ..abilities import setup as abilities
+from ..abilities.catalog import CATALOG
 from ..config import settings
 from ..cookbooks.sanitizer import scan_untrusted
 from ..ingest import index as doc_index
 from ..ingest import tables as doc_tables
+from ..ingest.box.clock import PARTS, clock, moment
 from ..ingest.store import DocumentSet, NoSuchDocument
 from ..desktop.session import NAMES as DESKTOP_TOOLS, TOOL_SPECS as DESKTOP_SPECS
 from ..schemas import ToolSpec
 from . import safefiles
 from .runner import SandboxRunner
 
+MOMENT = r"^(?:(?:\d{1,3}:)?\d{1,2}:)?\d{1,6}(?:\.\d{1,3})?$"
+PICTURE_NAME = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,50}\.jpg$"
 DOC_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
 ARTIFACT_NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,59}\.(md|csv|json|txt)$"
 
@@ -71,13 +78,51 @@ TOOL_SPECS: dict[str, ToolSpec] = {
                                    "limit": {"type": "integer", "minimum": 1, "maximum": 20}}}),
     "view_document": ToolSpec(
         name="view_document",
-        description=("Look at a picture, or at one page of a PDF, Word file, workbook or slide deck as it appears, and answer a "
-                     "question about what is visible: charts, photographs, handwriting, stamps, signatures, layout. "
+        description=("Look at a picture, at one page of a PDF, Word file, workbook or slide deck as it appears, or at a video at one moment (`at`, "
+                     "for example \"2:50\"), and answer a question about what is visible: charts, photographs, handwriting, stamps, signatures, layout. "
+                     "Of a video, `part` shows one part of the picture larger: small text, numbers and times can only be read there. "
                      "Slower than reading text; use it when the text does not answer the question."),
         parameters={"type": "object", "additionalProperties": False, "required": ["doc_id", "question"],
                     "properties": {"doc_id": {"type": "string", "pattern": DOC_ID},
                                    "page": {"type": "integer", "minimum": 1, "maximum": 10000000},
+                                   "at": {"type": "string", "pattern": MOMENT}, "part": {"type": "string", "enum": list(PARTS)},
                                    "question": {"type": "string", "minLength": 3, "maxLength": 1500}}}),
+    "save_picture": ToolSpec(
+        name="save_picture",
+        description=("Keep a real picture as a file for the document you are making: one moment of a video (`at`, for example \"2:50\"), or one page of a PDF, "
+                     "Office file or picture (`page`). It is written to /workspace/pictures/<name>, where run_python can open it. Look at the moment with "
+                     "view_document first, so that the picture shows what you say it shows."),
+        parameters={"type": "object", "additionalProperties": False, "required": ["doc_id", "name"],
+                    "properties": {"doc_id": {"type": "string", "pattern": DOC_ID}, "at": {"type": "string", "pattern": MOMENT}, "part": {"type": "string", "enum": list(PARTS)},
+                                   "page": {"type": "integer", "minimum": 1, "maximum": 10000000}, "name": {"type": "string", "pattern": PICTURE_NAME}}}),
+    "view_file": ToolSpec(
+        name="view_file",
+        description=("Look at a page of a Word, Excel, PowerPoint, PDF or picture file this run wrote to /workspace/artifacts, as it appears, and answer a question "
+                     "about it. Use it once when such a file is finished: are the pictures there, do they show what their captions say, is anything cut off?"),
+        parameters={"type": "object", "additionalProperties": False, "required": ["name", "question"],
+                    "properties": {"name": {"type": "string", "pattern": r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,120}$"}, "page": {"type": "integer", "minimum": 1, "maximum": 500},
+                                   "question": {"type": "string", "minLength": 3, "maxLength": 1500}}}),
+    "request_ability": ToolSpec(
+        name="request_ability",
+        description="Ask the user to add a tool this sandbox lacks, when the task cannot be done without it. The run waits for the answer.",
+        parameters={"type": "object", "additionalProperties": False, "required": ["ability", "why"],
+                    "properties": {"ability": {"type": "string", "enum": list(CATALOG)}, "why": {"type": "string", "minLength": 5, "maxLength": 300}}}),
+    "build_tool": ToolSpec(
+        name="build_tool",
+        description=("Write a tool of your own when nothing that is there can do what the task needs, for example to read an unusual file format: a Python module, "
+                     "kept for this run only, that later run_python scripts can import by its name. The user is shown it and must allow it. It has no network. "
+                     "`test` is a short script that imports it and shows that it works on the real file. Send it again under the same name to correct it."),
+        parameters={"type": "object", "additionalProperties": False, "required": ["name", "purpose", "code", "test"],
+                    "properties": {"name": {"type": "string", "pattern": r"^[a-z][a-z0-9_]{1,30}$"}, "purpose": {"type": "string", "minLength": 10, "maxLength": 300},
+                                   "code": {"type": "string", "minLength": 20, "maxLength": 30000}, "test": {"type": "string", "minLength": 5, "maxLength": 4000}}}),
+    "cannot_do": ToolSpec(
+        name="cannot_do",
+        description=("Say that something the user asked for cannot be done here, as soon as you know it: `what` in the user's words, `why` in one plain sentence. "
+                     "Set `everything` when nothing useful can be delivered without it; the run then ends at once. Never make a stand-in (an empty picture, an invented "
+                     "figure) for what cannot be done."),
+        parameters={"type": "object", "additionalProperties": False, "required": ["what", "why"],
+                    "properties": {"what": {"type": "string", "minLength": 5, "maxLength": 300}, "why": {"type": "string", "minLength": 5, "maxLength": 500},
+                                   "everything": {"type": "boolean"}}}),
     "query_table": ToolSpec(
         name="query_table",
         description=("Filter, sort, group and calculate over every row of a table (a spreadsheet, a CSV file, a table in a document), exactly and "
@@ -96,7 +141,7 @@ TOOL_SPECS: dict[str, ToolSpec] = {
                      "read-only under /data (describe_document names the extracted text and the CSV of each table of a document) "
                      "and files may be written under /workspace/artifacts. Print results to stdout."),
         parameters={"type": "object", "additionalProperties": False, "required": ["code"],
-                    "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 8000},
+                    "properties": {"code": {"type": "string", "minLength": 1, "maxLength": 20000},
                                    "timeout_s": {"type": "integer", "minimum": 1, "maximum": 60}}}),
     "write_artifact": ToolSpec(
         name="write_artifact",
@@ -134,6 +179,29 @@ class ToolDenied(Exception):
     pass
 
 
+class EndsRun(Exception):
+    """Raised inside a tool to end the whole run: it is not a result for the agent."""
+
+
+JFIF = b"\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+
+
+def as_jfif(jpeg: bytes) -> bytes:
+    """ffmpeg writes JPEG files without the marker by which other programs (python-docx for one) know them."""
+    return jpeg if jpeg[:2] != b"\xff\xd8" or jpeg[2:4] in (b"\xff\xe0", b"\xff\xe1") else jpeg[:2] + JFIF + jpeg[2:]
+
+
+def header_size(jpeg: bytes) -> tuple[int, int] | None:
+    """(width, height) of a JPEG picture, from its header."""
+    at = 2
+    while at + 9 <= len(jpeg) and jpeg[at] == 0xFF:
+        if 0xC0 <= jpeg[at + 1] <= 0xCF and jpeg[at + 1] not in (0xC4, 0xC8, 0xCC):
+            h, w = struct.unpack(">HH", jpeg[at + 5: at + 9])
+            return w, h
+        at += 2 + int.from_bytes(jpeg[at + 2: at + 4], "big")
+    return None
+
+
 def confine(root: Path, name: str) -> Path:
     """Resolve `name` under `root` and refuse anything that escapes it (traversal, symlinks, absolute paths)."""
     if not name or "\x00" in name or name.startswith(("/", "~")) or ".." in Path(name).parts:
@@ -165,8 +233,34 @@ class ToolRunner:
         self.viewer: Any = None             # set by the job when it has a way to read pictures (asaw.ingest.vision.Viewer)
         self._tables: dict[str, list[doc_tables.Table]] = {}
         self.memory: Any = None             # set by the job when it was started with memory on (asaw.agent_memory.session)
+        self.abilities: Any = None          # set by the job: what it may ask for when something is missing (asaw.abilities.session)
+        self.looks: Path | None = None      # set by the job: where pictures of the files it wrote are kept
         self.desktop: Any = None            # set by the job when it may use a desktop (asaw.desktop.session.Session)
         self.actor = "agent"                # the role whose call is being run, for the tools that record who acted
+
+    def offered(self, names: list[str]) -> dict[str, ToolSpec]:
+        """The tools as they are in this run: what the sandbox has, and only what can really be asked for."""
+        specs = {n: TOOL_SPECS[n] for n in names if n in TOOL_SPECS}
+        have = abilities.installed() if self.abilities is not None else []
+        if self.abilities is None:
+            for n in ("request_ability", "build_tool", "cannot_do", "view_file", "save_picture"):
+                specs.pop(n, None)
+        else:
+            lacking = [k for k in CATALOG if k not in have and k not in self.abilities.refused]
+            if not lacking or not abilities.can_add()[0]:
+                specs.pop("request_ability", None)
+            elif "request_ability" in specs:
+                spec = specs["request_ability"].model_copy(deep=True)
+                spec.parameters["properties"]["ability"]["enum"] = lacking
+                spec.description += " " + " ".join(f"{k}: {CATALOG[k].title}." for k in lacking)
+                specs["request_ability"] = spec
+            if not self.abilities.may_build():
+                specs.pop("build_tool", None)
+        if "run_python" in specs and have:
+            spec = specs["run_python"].model_copy(deep=True)
+            spec.description += " " + " ".join(CATALOG[k].usable for k in have)
+            specs["run_python"] = spec
+        return specs
 
     def execute(self, name: str, args: dict[str, Any], actor: str | None = None) -> dict[str, Any]:
         started = time.monotonic()
@@ -184,6 +278,8 @@ class ToolRunner:
             ok = True
         except ToolDenied as exc:
             output, meta, ok = f"DENIED: {exc}", {"denied": True}, False
+        except EndsRun:
+            raise
         except Exception as exc:  # tool failures are data for the agent, not crashes
             output, meta, ok = f"ERROR: {type(exc).__name__}: {exc}", {"error": True}, False
         meta["duration_s"] = round(time.monotonic() - started, 2)
@@ -236,7 +332,7 @@ class ToolRunner:
         notes = "; ".join(entry.get("notes") or [])
         if not entry.get("paged") and not entry.get("text"):
             return (f"{doc_id} is a {label} with no text that could be extracted" + (f" ({notes[:600]})" if notes else "")
-                    + f". Code in the sandbox can open the file itself at /data/{doc_id}."), {"doc_id": doc_id, "chars": 0, "truncated": False, "readable": False}
+                    + (f". Code in the sandbox can open the file itself at /data/{doc_id}." if entry.get("kind") != "video" else ".")), {"doc_id": doc_id, "chars": 0, "truncated": False, "readable": False}
         room = self._room() - 300                                 # for the line that says what this is and the one that says how to go on
         if entry.get("paged"):
             text, meta = self._read_pages(entry, int(page or 1), int(offset or 0), min(int(max_chars), room))
@@ -261,7 +357,7 @@ class ToolRunner:
         parts = {p["n"]: p for p in self.docs.parts(doc_id)["parts"]}
         order = sorted(parts)                                     # the numbers that exist: a workbook's chart sheet leaves a gap
         last = order[-1] if order else 0
-        unit = {"sheet": "sheet", "slide": "slide"}.get(parts[order[0]]["kind"], "page") if order else "page"
+        unit = {"sheet": "sheet", "slide": "slide", "frame": "picture"}.get(parts[order[0]]["kind"], "page") if order else "page"
         if page not in parts:
             have = f"{unit}s {order[0]} to {last}" + (" (not every number exists)" if len(order) != last - order[0] + 1 else "") if order else f"no {unit}s"
             return f"{doc_id} has {have}; there is no {unit} {page}.", {"doc_id": doc_id, "chars": 0, "truncated": False}
@@ -333,9 +429,100 @@ class ToolRunner:
         return text, {"hits": listed, "matching": found["total"], "mode": found["mode"],
                       "injection_flags": [f["pattern"] for f in flags], "flag_source": doc_id or found["hits"][0]["doc"]}
 
-    def _tool_view_document(self, doc_id: str, question: str, page: int | None = None) -> tuple[str, dict[str, Any]]:
+    def _moment(self, entry: dict[str, Any], at: str | None, page: int | None = None, part: str = "") -> float | None:
+        """The moment of a video that is meant, checked. None: the call is about a page."""
+        if part and entry.get("kind") != "video":
+            raise ToolDenied(f"{entry['id']} is no video; leave `part` out")
+        if at is None and part and page:                               # one of the pictures taken at the start: its part is taken from the video
+            at = self.docs.label(entry["id"], page)
+        if at is None:
+            return None
+        if entry.get("kind") != "video":
+            raise ToolDenied(f"{entry['id']} is no video; give a page instead of a moment")
+        when = moment(at)
+        if when is None:
+            raise ToolDenied(f"{at!r} is no moment; write it as minutes:seconds, for example 2:50")
+        return when
+
+    def _tool_save_picture(self, doc_id: str, name: str, at: str | None = None, page: int | None = None, part: str = "") -> tuple[str, dict[str, Any]]:
         entry = self._entry(doc_id)
-        if entry.get("legacy") or entry.get("kind") not in ("pdf", "image", "document", "spreadsheet", "presentation"):
+        when = self._moment(entry, at, page, part)
+        if self.viewer is None:
+            raise ToolDenied("this job has no way to make pictures")
+        if when is None and page is None and entry.get("kind") == "video":
+            raise ToolDenied("say which moment of the video, for example at=\"2:50\"")
+        data, why = self.viewer.moment(doc_id, when, part) if when is not None else self.viewer.image(doc_id, int(page or 1))
+        if data is not None and when is None and entry.get("kind") == "video":           # one of the pictures taken at the start: named by its moment
+            at = self.docs.label(doc_id, int(page or 1))
+            when = moment(at)
+        if data is None:
+            raise ToolDenied(f"no picture could be taken: {why}")
+        folder = self.workspace / "pictures"
+        try:
+            os.mkdir(folder)
+        except FileExistsError:
+            pass
+        try:
+            safefiles.write_file(folder, name, as_jfif(data))
+        except safefiles.UnsafePath as exc:
+            raise ToolDenied(f"cannot save {name}: {exc}") from exc
+        size = header_size(data)
+        return (f"saved /workspace/pictures/{name} ({doc_id}, " + (f"at {clock(when)}" + (f", {part}" if part else "") if when is not None else f"page {int(page or 1)}") + (f", {size[0]}x{size[1]} pixels" if size else "") + ")",
+                {"doc_id": doc_id, "picture_file": name, "at": at, "page": page, "sha256": hashlib.sha256(data).hexdigest()})
+
+    def _tool_view_file(self, name: str, question: str, page: int | None = None) -> tuple[str, dict[str, Any]]:
+        if self.viewer is None or self.looks is None:
+            raise ToolDenied("this job has no way to look at pictures")
+        found = next((a for a in self.list_artifacts() if a["name"] == name), None)
+        if found is None:
+            raise ToolDenied(f"there is no file {name} in /workspace/artifacts")
+        info = os.lstat(self.artifacts / name)                         # a file that was written again is looked at anew
+        store = self.looks / hashlib.sha256(f"{name}|{info.st_size}|{info.st_mtime_ns}".encode("utf-8", "replace")).hexdigest()[:16]
+        data, why = self.viewer.file_page(self.artifacts, name, int(page or 1), store)
+        if data is None:
+            return f"Could not look at {name}: {why}.", {"viewed": False}
+        answer, why = self.viewer.look(data, "page of a file", question, f"file_p{int(page or 1)}")
+        if answer is None:
+            return f"Could not look at {name}: {why}.", {"viewed": False}
+        return answer[: self._room()], {"artifact": name, "page": int(page or 1), "viewed": True, **self._flags(answer, name)}
+
+    def _tool_request_ability(self, ability: str, why: str) -> tuple[str, dict[str, Any]]:
+        if self.abilities is None:
+            raise ToolDenied("nothing can be added in this run")
+        if self.abilities.need(ability, why):
+            return CATALOG[ability].usable + " Go on with the task.", {"ability": ability, "there": True}
+        return "It was not added. Do without it, and say in the answer what that leaves out.", {"ability": ability, "there": False}
+
+    def _tool_cannot_do(self, what: str, why: str, everything: bool = False) -> tuple[str, dict[str, Any]]:
+        if self.abilities is None:
+            raise ToolDenied("say it in the answer instead")
+        return self.abilities.cannot(what, why, everything), {}
+
+    def _tool_build_tool(self, name: str, purpose: str, code: str, test: str) -> tuple[str, dict[str, Any]]:
+        if self.abilities is None:
+            raise ToolDenied("this run may not write tools of its own")
+        try:
+            compile(code, f"{name}.py", "exec")
+        except (SyntaxError, ValueError) as exc:                       # nobody is asked about a tool that cannot run
+            return f"The code does not compile: {exc}. Correct it and send it again.", {"tool": name, "exit_code": 1}
+        refused = self.abilities.build(name, purpose, code)
+        if refused:
+            return refused, {"tool": name, "allowed": False}
+        text, meta = self._tool_run_python(test, 60)
+        return ("The tool is saved; import it in run_python with `import " + name + "`. Its test " + ("failed" if meta["exit_code"] else "ran") + f":\n{text}"), meta | {"tool": name}
+
+    def _tool_view_document(self, doc_id: str, question: str, page: int | None = None, at: str | None = None, part: str = "") -> tuple[str, dict[str, Any]]:
+        entry = self._entry(doc_id)
+        when = self._moment(entry, at, page, part)
+        if when is not None:
+            if self.viewer is None:
+                return "This job has no way to look at pictures.", {"doc_id": doc_id, "viewed": False}
+            data, why = self.viewer.moment(doc_id, when, part)
+            answer, why = self.viewer.look(data, (f"part ({part}) of the " if part else "") + f"picture of a video at {clock(when)}", question, f"view_{doc_id[:40]}_t{int(when)}") if data else (None, why)
+            if answer is None:
+                return f"Could not look at {doc_id} at {clock(when)}: {why}.", {"doc_id": doc_id, "viewed": False}
+            return answer[: self._room()], {"doc_id": doc_id, "at": clock(when), "viewed": True, **({"part": part} if part else {}), **self._flags(answer, doc_id)}
+        if entry.get("legacy") or entry.get("kind") not in ("pdf", "image", "document", "spreadsheet", "presentation", "video") or entry.get("kind") == "video" and not entry.get("paged"):
             return (f"{doc_id} is a {entry.get('label') or 'text file'}: it has no pages to look at. read_document gives its text."), {"doc_id": doc_id, "viewed": False}
         if self.viewer is None:
             return "This job has no way to look at pictures.", {"doc_id": doc_id, "viewed": False}
@@ -376,7 +563,16 @@ class ToolRunner:
         return text, meta | self._flags(text, doc_id)
 
     def _tool_run_python(self, code: str, timeout_s: int = 30) -> tuple[str, dict[str, Any]]:
-        res = self.sandbox.run_python(code, self.workspace, self.data_dir, timeout_s)
+        own = self.abilities.own if self.abilities is not None else None
+
+        def run() -> dict[str, Any]:
+            return self.sandbox.run_python(code, self.workspace, self.data_dir, timeout_s, **({"inside": own.name} if own is not None and own.running else {}))
+
+        res = run()
+        lacks = re.search(r"No module named '([A-Za-z0-9_.]+)'", res["stderr"][-600:]) if res["exit_code"] else None
+        if lacks and self.abilities is not None:                       # the package is asked about, not worked around
+            again, note = self.abilities.module(lacks.group(1))
+            res = run() if again else res | {"stderr": res["stderr"] + "\n" + note}
         text = res["stdout"]
         if res["exit_code"] != 0:
             text += f"\n[exit code {res['exit_code']}]\n{res['stderr'][-1500:]}"
@@ -435,6 +631,26 @@ class ToolRunner:
         except (safefiles.UnsafePath, OSError):
             return []
         return [{"name": name, "bytes": size} for name, size in files]
+
+    def files_now(self, limit: int = 256 << 20) -> dict[str, bytes]:
+        """The files as they are, to put back when a correction of them breaks off. Nothing when they are very large."""
+        files = self.list_artifacts()
+        if sum(f["bytes"] for f in files) > limit:
+            return {}
+        out = {}
+        for f in files:
+            try:
+                out[f["name"]] = safefiles.read_bytes(self.artifacts, f["name"], limit)
+            except (safefiles.UnsafePath, OSError):
+                pass
+        return out
+
+    def put_back(self, files: dict[str, bytes]) -> None:
+        for name, data in files.items():
+            try:
+                safefiles.write_file(self.artifacts, name, data)
+            except (safefiles.UnsafePath, OSError):
+                pass
 
     def artifact_problems(self) -> list[str]:
         """What is wrong with the artifacts folder itself: replaced by a link, or holding links or pipes."""

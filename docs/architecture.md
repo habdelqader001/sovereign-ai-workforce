@@ -24,6 +24,7 @@
 | `orchestrator/` | Planner, bounded agent loop, deterministic policy gate for every tool call, verification pack, optional self-correction rounds, job audit trail. `adaptive.py` chooses the execution path, `engine.py` runs it, `shared.py` holds what the agents of a run have read and computed, `validation.py` has the program checks. |
 | `agent_memory/` | The notes agents keep between runs: the store with its checks and change log, and what one run may do with it. Words in common decide what is recalled; no model and no network are involved. |
 | `sandbox/` | Typed tools and the restricted Docker runner. |
+| `abilities/` | Tools the sandbox can be given: the catalog with pinned versions, adding and removing them, the question a run puts, and a run's own container for tools it writes itself. |
 | `desktop/` | Computer use (off by default): a throwaway desktop for a run, its rules, its only way out and its record. See [Computer use](computer-use.md). |
 | `ingest/` | Reading the documents of a run: `box/` is the only code that parses a file's bytes and runs in the parser sandbox (type detection, readers for PDF, Office, pictures, archives, standard library only); beside it the code that checks what the sandbox wrote, reads pictures with the model, and builds the search index. |
 | `discovery/` | On-demand scout over NVIDIA's recipe catalog, the shortlist and trusted Hub publishers. Never installs. |

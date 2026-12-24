@@ -78,6 +78,11 @@ def list_in(dfd: int) -> tuple[list[tuple[str, int]], list[tuple[str, str]]]:
 
 def read_in(dfd: int, name: str, max_bytes: int = MAX_READ_BYTES) -> str:
     """Text of the regular file `name` in the open folder. Raises FileNotFoundError if there is none."""
+    return bytes_in(dfd, name, max_bytes).decode("utf-8", errors="replace")
+
+
+def bytes_in(dfd: int, name: str, max_bytes: int = MAX_READ_BYTES) -> bytes:
+    """The regular file `name` in the open folder, as it is."""
     try:
         fd = os.open(_plain(name), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
     except FileNotFoundError:
@@ -100,7 +105,7 @@ def read_in(dfd: int, name: str, max_bytes: int = MAX_READ_BYTES) -> str:
         data = b"".join(chunks)
         if len(data) > max_bytes:
             raise UnsafePath(f"{name} is larger than {_size(max_bytes)}")
-        return data.decode("utf-8", errors="replace")
+        return data
     finally:
         os.close(fd)
 
@@ -149,7 +154,15 @@ def read_file(folder: Path, name: str, max_bytes: int = MAX_READ_BYTES) -> str:
         os.close(dfd)
 
 
-def write_file(folder: Path, name: str, text: str) -> None:
+def read_bytes(folder: Path, name: str, max_bytes: int = MAX_READ_BYTES) -> bytes:
+    dfd = open_folder(folder)
+    try:
+        return bytes_in(dfd, name, max_bytes)
+    finally:
+        os.close(dfd)
+
+
+def write_file(folder: Path, name: str, text: str | bytes) -> None:
     dfd = open_folder(folder)
     try:
         write_in(dfd, name, text)

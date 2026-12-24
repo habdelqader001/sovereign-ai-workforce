@@ -27,6 +27,7 @@ from ..config import settings
 from ..logging_utils import get_logger, log
 from ..prompt_adapters.compiler import compile_request
 from . import index, toolbox
+from .box.clock import clock
 from .store import DocumentSet
 
 logger = get_logger("ingest.vision")
@@ -39,7 +40,11 @@ TRANSCRIBE = ("Transcribe this page as Markdown. Keep the reading order and copy
 PICTURE = ("First describe in two to four sentences what this picture shows. Then write the line 'Text in the picture:' and under it "
            "copy all text that is visible, exactly, keeping its layout where that matters (tables as Markdown tables). "
            "If the picture is a scanned or photographed document, transcribe it in full. If there is no text, write 'Text in the picture: none'.")
-ASK = ("Look at this {what} and answer the question from what is visible in it. If the answer cannot be seen, say so.\n\nQuestion: {question}")
+FRAME = ("This is the picture of a video at {at}. Say in one to three sentences what it shows: the place, the main things and where they are, what is "
+         "happening, and anything that looks wrong or unfinished. Then copy the most important text on the screen, at most 40 words. Name only what "
+         "you can really make out; when you are not sure what a thing is, say so.")
+ASK = ("Look at this {what} and answer the question from what is visible in it. If the answer cannot be seen, say so. Copy numbers, times and names exactly as they stand; "
+       "where one is too small or blurred to be sure of, say that instead of guessing.\n\nQuestion: {question}")
 
 
 def tidy(text: str) -> str:
@@ -67,6 +72,7 @@ class Viewer:
         self.pixels = int(cfg.get("ingest.pictures.page_pixels", 1800))
         self.max_tokens = int(cfg.get("ingest.pictures.max_output_tokens", 4096))
         self.parallel = max(1, min(int(cfg.get("ingest.pictures.parallel", 4)), 8))
+        self.frames = int(cfg.get("ingest.video.pictures", 40))
         self.left_at_start = int(cfg.get("ingest.pictures.pages_at_start", 60))
         self.left_on_request = int(cfg.get("ingest.pictures.pages_on_request", 80))
         self.per_document = int(cfg.get("ingest.pictures.pages_per_document_at_start", 20))
@@ -165,7 +171,10 @@ class Viewer:
             return None, reason
         entry = self.docset.entry(doc_id)
         try:
-            if self.engine == "vision":
+            if self.engine == "vision" and entry["kind"] == "video":
+                raw, _ = self._see(picture, FRAME.format(at=self.docset.label(doc_id, page)), f"read_{doc_id[:40]}_p{page}", min(self.max_tokens, 400))
+                text = tidy(raw)
+            elif self.engine == "vision":
                 raw, cut = self._see(picture, PICTURE if entry["kind"] == "image" else TRANSCRIBE,
                                      f"read_{doc_id[:40]}_p{page}", self.max_tokens)
                 text = tidy(raw) + ("[the text of this page was cut at the output limit]\n" if cut else "")
@@ -187,6 +196,58 @@ class Viewer:
         with self.lock:
             self.stats["pages"] += 1
         return text, ""
+
+    def moment(self, doc_id: str, at: float, part: str = "") -> tuple[bytes | None, str]:
+        """The picture of a video at a moment, taken now if it was not taken before. (bytes or None, reason)."""
+        data = self.docset.moment_image(doc_id, at, part)
+        if data:
+            return data, ""
+        length = float((self.docset.full_meta(doc_id).get("metadata") or {}).get("seconds") or 0)
+        if length and at > length:
+            return None, f"the video ends at {clock(length)}"
+        try:
+            res = toolbox.run("render", {"file": toolbox.BoxPath("in", doc_id), "kind": "video", "format": "", "out": toolbox.BoxPath("out"), "times": [at], "part": part,
+                                         "pixels": int(settings().get("ingest.video.pixels", 1568)), "timeout": 120},
+                              self.docset.data_dir, self.docset.extracted / doc_id, timeout=150, video=True)
+        except (toolbox.ToolboxError, toolbox.Cancelled) as exc:
+            return None, str(exc)
+        said = res["lines"][-1] if res["lines"] else {}
+        if isinstance(said.get("error"), str):
+            return None, said["error"][:300]
+        data = self.docset.moment_image(doc_id, at, part)
+        return (data, "") if data else (None, "there is no picture at that moment")
+
+    def file_page(self, folder: Any, name: str, page: int, store: Any) -> tuple[bytes | None, str]:
+        """How a page of a file this run wrote looks. `store` is a folder for the pictures; the file is opened in the parser sandbox."""
+        kind, fmt = {"docx": ("document", "docx"), "xlsx": ("spreadsheet", "xlsx"), "pptx": ("presentation", "pptx"), "pdf": ("pdf", "pdf"), "png": ("image", "png"),
+                     "jpg": ("image", "jpeg"), "jpeg": ("image", "jpeg")}.get(name.rsplit(".", 1)[-1].lower(), ("", ""))
+        if not kind:
+            return None, "only Word, Excel, PowerPoint, PDF and picture files can be looked at"
+        try:
+            res = toolbox.run("render", {"file": toolbox.BoxPath("in", name), "kind": kind, "format": fmt, "out": toolbox.BoxPath("out"), "pages": [int(page)],
+                                         "pixels": self.pixels, "timeout": 120}, folder, store, timeout=150)
+        except (toolbox.ToolboxError, toolbox.Cancelled) as exc:
+            return None, str(exc)
+        said = res["lines"][-1] if res["lines"] else {}
+        if isinstance(said.get("error"), str):
+            return None, said["error"][:300]
+        data = DocumentSet.picture_in(store, f"pages/p-{int(page):04d}.jpg")
+        pages = said.get("pages")
+        return (data, "") if data else (None, f"it has {pages} pages" if isinstance(pages, int) and page > pages else "that page could not be turned into a picture")
+
+    def look(self, picture: bytes, what: str, question: str, label: str) -> tuple[str | None, str]:
+        """An answer about a picture that is not a page of a document."""
+        if self.engine != "vision":
+            return None, "a question about a picture needs a vision model, and " + (self.why_not or "this job reads pictures with an OCR engine only")
+        with self.lock:
+            if self.left_on_request <= 0:
+                return None, "the limit of pictures looked at in one run is reached (ingest.pictures.pages_on_request)"
+            self.left_on_request -= 1
+        try:
+            raw, _ = self._see(picture, ASK.format(what=what, question=question.strip()[:1500]), label, min(self.max_tokens, 1200))
+        except Exception as exc:
+            return None, f"looking at it failed ({str(exc)[:200]})"
+        return raw.strip() or "(the model gave no answer)", ""
 
     def ask(self, doc_id: str, page: int, question: str) -> tuple[str | None, str]:
         """An answer to a question about what one page or picture shows. Needs the vision model."""
@@ -225,7 +286,7 @@ class Viewer:
             pages = [p["n"] for p in self.docset.parts(doc_id)["parts"] if p.get("empty")]
             have = set(self.docset.read_pages(doc_id))
             pages = [p for p in pages if p not in have]
-            room = max(0, min(self.per_document, self.left_at_start - len(waiting)))
+            room = max(0, min(self.frames if entry["kind"] == "video" else self.per_document, self.left_at_start - len(waiting)))
             waiting += [(doc_id, p) for p in pages[:room]]
             later += len(pages[room:])
         summary = {"engine": self.name, "pages_read": 0, "pages_left_for_later": later, "failed": 0}

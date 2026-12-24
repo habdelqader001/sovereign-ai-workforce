@@ -2,4 +2,4 @@
 
 This is the only place it is written down: pyproject.toml, the API and the apps for Mac and Windows read it from here.
 """
-VERSION = "1.2.0"
+VERSION = "1.3.0"

@@ -52,8 +52,8 @@ tool_permissions:
   # recall_memory and remember are offered only in a run that was started with the agent memory on
   # (off unless asked for). The verifier checks against the documents alone and never sees a note.
   extractor: [list_documents, describe_document, read_document, search_documents, view_document, query_table, recall_memory]
-  executor: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python, write_artifact, recall_memory]
-  verifier: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python]
+  executor: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python, write_artifact, save_picture, view_file, request_ability, build_tool, cannot_do, recall_memory]
+  verifier: [list_documents, describe_document, read_document, search_documents, view_document, query_table, run_python, view_file]
   writer: [write_artifact]
   # The desktop is offered only in a run that was started with computer use on. What is asked about on a web site is
   # decided by asaw/desktop/rules.py. This role has no run_python: what is on a screen cannot reach a program that runs code.
@@ -91,6 +91,8 @@ approval_required:
   - download_over_threshold
   - enable_web_research
   - desktop_site_action
+  - add_ability
+  - self_written_tool
   - external_message
   - trust_remote_code
   - community_container

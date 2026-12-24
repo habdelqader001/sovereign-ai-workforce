@@ -68,6 +68,9 @@
       items.push({ kind: "info", text: soft.target ? "Version " + soft.target + " is available" : "A software update is available",
         action: ["Update…", function () { swOpen(); }], id: "ov-update" });
     }
+    (state.jobs.list || []).filter(function (j) { return j.waits && jobActive(j); }).forEach(function (j) {
+      items.push({ kind: "wait", text: "A run waits for your answer", more: j.objective ? compact(j.objective, 120) : null, action: ["Answer", function () { openWorkspace(j.id); }], id: "ov-answer-" + idOf(j.id) });
+    });
     if (s.pending_approvals > 0) {
       items.push({ kind: "wait", text: plural(s.pending_approvals, "approval") + " waiting", more: "For an approver's decision.", action: ["Review", function () { go("approvals"); }] });
     }

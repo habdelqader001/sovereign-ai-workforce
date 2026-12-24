@@ -41,6 +41,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from ..abilities import setup as abilities
 from ..config import settings
 from ..logging_utils import get_logger, log
 from ..sandbox.runner import SandboxRunner
@@ -74,11 +75,18 @@ def isolation() -> str:
     want = str(cfg.get("ingest.isolation", "auto")).lower()
     if want == "process":
         return "process"
-    if shutil.which("docker") and os.path.isdir("/usr") and SandboxRunner().available():
+    if shutil.which("docker") and os.path.isdir("/usr") and SandboxRunner().available(base=True):
         return "container"
     if want == "container":
         raise ToolboxError("ingest.isolation is 'container', but Docker or the sandbox image is not available")
     return "process"
+
+
+def video_ready() -> bool:
+    """Can a video be opened here: with the added tool, or, without containers, with a program of this machine."""
+    if isolation() == "container":
+        return "video" in abilities.installed()
+    return bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
 
 
 def _python() -> str:
@@ -95,25 +103,26 @@ def _home_label() -> str:
     return "asaw.home=" + hashlib.sha256(str(settings().var_dir.resolve()).encode("utf-8", "replace")).hexdigest()[:16]
 
 
-def _container(name: str, in_dir: Path | None, out_dir: Path | None, argv: list[str]) -> list[str]:
+def _container(name: str, in_dir: Path | None, out_dir: Path | None, argv: list[str], image: str | None = None) -> list[str]:
+    """With `image` the programs come from that image and not from this machine's /usr (the video tool)."""
     cfg = settings()
     memory = int(cfg.get("ingest.sandbox.memory_mb", 4096))
     cmd = ["docker", "run", "--rm", "-i", "--name", name, "--network", "none", "--read-only", "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges", "--pids-limit", str(cfg.get("ingest.sandbox.pids", 512)),
-           "--memory", f"{memory}m", "--memory-swap", f"{memory}m", "--cpus", str(cfg.get("ingest.sandbox.cpus", 4)),
+           "--memory", f"{memory}m", "--memory-swap", f"{memory}m", "--cpus", str(cfg.get("ingest.video.cpus", 8) if image else cfg.get("ingest.sandbox.cpus", 4)),
            "--user", f"{os.getuid()}:{os.getgid()}",
            "--tmpfs", f"/tmp:rw,nosuid,nodev,size={int(cfg.get('ingest.sandbox.tmpfs_mb', 1024))}m",
-           "-v", "/usr:/usr:ro", "-v", f"{BOX_DIR}:/opt/box:ro"]
+           "-v", f"{BOX_DIR}:/opt/box:ro", *(() if image else ("-v", "/usr:/usr:ro"))]
     for path in HOST_MOUNTS:
-        if os.path.isdir(path):
+        if os.path.isdir(path) and not image:
             cmd += ["-v", f"{path}:{path}:ro"]
     if in_dir is not None:
         cmd += ["-v", f"{in_dir}:/in:ro"]
     if out_dir is not None:
         cmd += ["-v", f"{out_dir}:/out:rw"]
     cmd += ["-w", "/out" if out_dir is not None else "/tmp", "-e", "HOME=/tmp", "-e", "TMPDIR=/tmp", "-e", "LANG=C.UTF-8",
-            "-e", "PYTHONDONTWRITEBYTECODE=1", "--label", "asaw.ingest=true", "--label", _home_label(), SandboxRunner().image_ref(),
-            "/usr/bin/python3", "-I", "-B", "/opt/box/main.py"] + argv
+            "-e", "PYTHONDONTWRITEBYTECODE=1", "--label", "asaw.ingest=true", "--label", _home_label(), image or SandboxRunner().base_ref(),
+            "python3" if image else "/usr/bin/python3", "-I", "-B", "/opt/box/main.py"] + argv
     return cmd
 
 
@@ -128,7 +137,7 @@ MAX_LINE = 1 << 20
 
 def run(command: str, request: dict[str, Any] | None, in_dir: Path | None, out_dir: Path | None, timeout: float,
         on_line: Callable[[dict[str, Any]], None] | None = None, cancel: Callable[[], bool] | None = None,
-        max_lines: int = 200, min_free_bytes: int | None = None) -> dict[str, Any]:
+        max_lines: int = 200, min_free_bytes: int | None = None, video: bool = False) -> dict[str, Any]:
     """Run one command of box/main.py. A BoxPath in `request` becomes the path at which the sandbox sees that
     file. Returns {"lines": [...], "code", "stderr", "mode"}.
 
@@ -136,9 +145,15 @@ def run(command: str, request: dict[str, Any] | None, in_dir: Path | None, out_d
     write to. What the sandbox prints is JSON, one object per line; anything else is dropped, a line of more
     than a megabyte is dropped, and a sandbox that prints more than `max_lines` lines is stopped. With
     `min_free_bytes` it is also stopped when the disk has less than that left. Raises Cancelled when
-    `cancel()` turns true, ToolboxError when the sandbox cannot be started or had to be stopped.
+    `cancel()` turns true, ToolboxError when the sandbox cannot be started or had to be stopped. With `video` it
+    runs where the video tool is: in the sandbox image with the added abilities.
     """
     mode = isolation()
+    image = None
+    if video and mode == "container":
+        image = abilities.image() if "video" in abilities.installed() else None
+        if image is None:
+            raise ToolboxError("the video tool is not installed on this Spark")
     # The output folder becomes writable for the parsers. Inside a job it lies under a folder an earlier
     # parser run could write to, so it must be a real folder, never a link that run left in its place.
     for folder in (out_dir, in_dir):
@@ -162,7 +177,7 @@ def run(command: str, request: dict[str, Any] | None, in_dir: Path | None, out_d
     payload = json.dumps(place(request), ensure_ascii=True).encode("ascii") if request is not None else b""
     name = f"asaw-ing-{uuid.uuid4().hex[:10]}"
     if mode == "container":
-        cmd = _container(name, in_dir, out_dir, [command])
+        cmd = _container(name, in_dir, out_dir, [command], image)
         env = None
     else:
         cmd = [_python(), "-I", "-B", str(BOX_DIR / "main.py"), command]

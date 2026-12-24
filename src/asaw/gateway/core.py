@@ -46,6 +46,8 @@ APPROVER_ROUTES = (
     re.compile(r"^/api/assistant/conversations/c[0-9a-f]{12}/full-control$"),   # it may work on the Spark's screen without asking
     re.compile(r"^/api/assistant/screen/setup$"),                    # builds the container for it, which downloads about 500 MB
     re.compile(r"^/api/jobs/job-\d{8}-\d{6}-[0-9a-f]{6}/desktop/allow$"),   # a step on a web site that can send or change something
+    re.compile(r"^/api/jobs/job-\d{8}-\d{6}-[0-9a-f]{6}/ability/add$"),    # a run may add a tool to the sandbox, or write one for itself
+    re.compile(r"^/api/abilities/[a-z]{2,20}/(?:add|remove)$"),
     re.compile(r"^/api/jobs/job-\d{8}-\d{6}-[0-9a-f]{6}/delete$"),    # a run goes for good, with its audit trail
 )
 AUTO_SWEEP_EVERY = 300     # the gateway knocks on a network's SSH ports by itself at most this often (seconds)

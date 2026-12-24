@@ -117,7 +117,7 @@ class DocWriter:
             self.meta["text"] = "text.md" if self.pos else ""
         if self.meta["text"] == "text.md":
             self.meta.update(text_bytes=self.pos, chars=self.chars, lines=self.lines)
-        paged = [p for p in self.parts if p["kind"] in ("page", "sheet", "slide")]
+        paged = [p for p in self.parts if p["kind"] in ("page", "sheet", "slide", "frame")]
         self.meta["paged"] = bool(paged)
         if paged:
             self.meta["pages"] = len(paged)

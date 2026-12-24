@@ -202,6 +202,7 @@
     out.push(h("div", { class: "grid" }, healthSpark(s), healthModel(s)));
     out.push(healthResources(s));
     out.push(healthDocuments());
+    out.push(healthAbilities());
     out.push(healthTasks(s));                        // nothing when no task has run
     out.push(healthConfig(s));
     swap(body, out);

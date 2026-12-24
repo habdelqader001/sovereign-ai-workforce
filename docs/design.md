@@ -124,6 +124,7 @@ What a person comes to do, where it starts, and what they meet there. A new jour
 | Start a run | New run | Objective first, hints in tooltips |
 | Ask, and choose how much work it gets | Agent workspace | A bar below the graph with a mode pill; the result opens from the Outcome node; Auto explains its choice on the run |
 | Let a run use programs and web pages | The desktop button of the composer | One line for the sites it may open; the screen is a tab of the agent's step; one inline question, with the picture, where the run is watched |
+| Give a run a tool it lacks | The question above the composer; Spark health | What is missing, from where, how large; add, go on without, stop |
 | Watch and inspect a run | Agent workspace, Runs | Marks, one figures row, closed details |
 | Decide an approval | Approvals | Evidence, two buttons, one dialog |
 | Keep agent notes | Agent memory | Filter with counts, menu per note |

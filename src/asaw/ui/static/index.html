@@ -1420,6 +1420,13 @@ p.sa-meta { margin: 0; white-space: normal; }
 .sc-sign > .ic { color: var(--accent); }
 .sc-thumb { display: block; width: 100%; max-width: 24rem; padding: 0; overflow: hidden; border: 1px solid var(--line-2); border-radius: var(--r-2); background: none; cursor: zoom-in; }
 .sa-thread .desk-ask { margin-bottom: 0; box-shadow: none; }
+
+/* ---- 48-abilities.css ---- */
+/* the question about a missing tool, above the composer */
+.ab-ask { margin-bottom: var(--sp-2); box-shadow: var(--shadow-pop); }
+.ab-ask > p { margin: 0; }
+.ab-ask .det pre { max-height: 16rem; }
+.ab-ask > .sa-ask-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 </style>
 </head>
 <body>
@@ -2772,7 +2779,7 @@ p.sa-meta { margin: 0; white-space: normal; }
   async function api(path, opts) {
     const o = opts || {}, viaGateway = state.mode === "gateway";
     const token = o.token !== undefined ? o.token : state.token;
-    const headers = { "Accept": o.as === "text" ? "text/plain" : "application/json" };
+    const headers = { "Accept": o.as === "text" ? "text/plain" : o.as === "blob" ? "*/*" : "application/json" };
     let body;
     if (o.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(o.body); }
     else if (o.raw !== undefined) { headers["Content-Type"] = "application/octet-stream"; body = o.raw; }
@@ -2810,6 +2817,9 @@ p.sa-meta { margin: 0; white-space: normal; }
     }
     if (o.as === "text") {
       try { return await res.text(); } catch (_) { throw ApiError("The response could not be read.", res.status, "parse"); }
+    }
+    if (o.as === "blob") {
+      try { return await res.blob(); } catch (_) { throw ApiError("The file could not be read.", res.status, "parse"); }
     }
     try { return await res.json(); } catch (_) { throw ApiError("The server sent a response that is not valid JSON.", res.status, "parse"); }
   }
@@ -4942,6 +4952,9 @@ p.sa-meta { margin: 0; white-space: normal; }
       items.push({ kind: "info", text: soft.target ? "Version " + soft.target + " is available" : "A software update is available",
         action: ["Update…", function () { swOpen(); }], id: "ov-update" });
     }
+    (state.jobs.list || []).filter(function (j) { return j.waits && jobActive(j); }).forEach(function (j) {
+      items.push({ kind: "wait", text: "A run waits for your answer", more: j.objective ? compact(j.objective, 120) : null, action: ["Answer", function () { openWorkspace(j.id); }], id: "ov-answer-" + idOf(j.id) });
+    });
     if (s.pending_approvals > 0) {
       items.push({ kind: "wait", text: plural(s.pending_approvals, "approval") + " waiting", more: "For an approver's decision.", action: ["Review", function () { go("approvals"); }] });
     }
@@ -5469,11 +5482,12 @@ p.sa-meta { margin: 0; white-space: normal; }
 
   // ==== 42-runs.js ==================================================
   // ============================================================ Runs & traces
+  function jobStatusEl(j) { return j.waits && jobActive(j) ? badge("wait", "Waiting for you") : statusEl("job", j.status); }
   const RUN_FILTERS = [
     { value: "all", label: "All", test: function () { return true; } },
     { value: "active", label: "Active", test: jobActive },
     { value: "done", label: "Completed", test: function (j) { return j.status === "completed"; } },
-    { value: "attn", label: "Needs a look", test: function (j) { return j.status === "completed_with_warnings" || j.status === "awaiting_review"; }, tip: "Completed with warnings, or held for human review" },
+    { value: "attn", label: "Needs a look", test: function (j) { return j.status === "completed_with_warnings" || j.status === "awaiting_review" || !!j.waits; }, tip: "Completed with warnings, or held for human review" },
     { value: "failed", label: "Failed or cancelled", test: function (j) { return j.status === "failed" || j.status === "cancelled" || j.status === "rejected_in_review"; } }
   ];
   const EVENT_FILTERS = [["all", "All"], ["model", "Model calls"], ["tool", "Tools"], ["policy", "Policy"], ["check", "Checks"]];
@@ -5578,7 +5592,7 @@ p.sa-meta { margin: 0; white-space: normal; }
         const box = picked ? h("input", { type: "checkbox", id: "pick-" + idOf(j.id), "aria-label": "Select " + compact(wsRunName(j), 80), "data-tip": keep || null, onclick: function (ev) { ev.stopPropagation(); flip(); } }) : null;
         if (box) { box.checked = picked.has(j.id); box.disabled = !!keep; }
         return { selected: !!picked && picked.has(j.id), onClick: picked ? flip : function () { openJob(j.id); }, cells: (picked ? [box] : []).concat([
-          statusEl("job", j.status),
+          jobStatusEl(j),
           h("div", { class: "cell-main" },
             h("button", { type: "button", class: "rowbtn clamp-1", id: "job-" + idOf(j.id), "data-rowbtn": "", "data-tip": j.objective && String(j.objective).length > 90 ? compact(j.objective, 600) : null,
               onclick: function () { openJob(j.id); } }, j.objective ? compact(j.objective, 200) : j.id),
@@ -6197,6 +6211,8 @@ p.sa-meta { margin: 0; white-space: normal; }
           active && !job.cancel_requested ? btn("Cancel run…", function () { confirmCancel(job); }, { cls: "danger", id: "job-cancel" }) : null)),
       state.jobs.detailError ? staleBox("The last refresh failed: " + state.jobs.detailError) : null,
       job.error ? callout(job.status === "cancelled" ? "info" : "bad", h("p", null, String(job.error))) : null,
+      active && job.waits ? callout("warn", h("p", null, h("strong", null, "Waiting for your answer. "), "The run has a question."), btn("Answer", function () { openWorkspace(job.id); }, { cls: "sm" })) : null,
+      active ? null : abilityNotes(job),
       job.status === "awaiting_review" ? callout("warn", h("p", null, h("strong", null, "Held for review. "), "An approver decides whether it counts as completed."),
         btn("Open approvals", function () { go("approvals"); }, { cls: "sm" })) : null
     ]);
@@ -6358,9 +6374,9 @@ p.sa-meta { margin: 0; white-space: normal; }
       docs.body.className = "card-body flush";
       const rich = r.documents.some(function (d) { return d && d.type; }), listed = r.documents.slice(0, 300);
       const readCell = function (d) {
-        const pages = isNum(d.pages) ? plural(d.pages, d.kind === "spreadsheet" ? "sheet" : d.kind === "presentation" ? "slide" : d.kind === "image" ? "picture" : "page") : null;
+        const pages = isNum(d.pages) ? plural(d.pages, d.kind === "spreadsheet" ? "sheet" : d.kind === "presentation" ? "slide" : d.kind === "image" || d.kind === "video" ? "picture" : "page") : null;
         const what = d.status === "stored" ? st("warn", "Not read", "The file is kept and listed for the agents, but nothing on the Spark could read it.")
-          : d.status === "visual" ? h("span", null, [pages, "read as pictures"].filter(Boolean).join(", "))
+          : d.status === "visual" ? h("span", null, [pages, d.kind === "video" ? "looked at" : "read as pictures"].filter(Boolean).join(", "))
           : h("span", null, [pages, isNum(d.chars) ? fint(d.chars) + " characters" : null, d.status === "partial" ? "partly read" : null, d.look_count ? plural(d.look_count, "page") + " as pictures" : null].filter(Boolean).join(", "));
         const notes = Array.isArray(d.notes) ? d.notes.slice(0, 2) : [];
         return h("span", { class: "stack" }, what, notes.map(function (n) { return h("span", { class: "xs muted" }, String(n)); }));
@@ -6777,7 +6793,7 @@ p.sa-meta { margin: 0; white-space: normal; }
       const name = String(x.name), on = a && a.name === name;
       return h("li", { class: "clickable" + (on ? " on" : ""), onclick: function () { openArtifact(job.id, name); } }, icon("file", "muted"),
         h("span", { class: "grow" }, h("button", { type: "button", class: "rowbtn", id: "art-" + idOf(name), "data-rowbtn": "", "aria-pressed": on ? "true" : "false", onclick: function (ev) { ev.stopPropagation(); openArtifact(job.id, name); } }, name)),
-        h("span", { class: "list-end num" }, isNum(x.bytes) ? fbytes(x.bytes) : ""));
+        h("span", { class: "list-end num" }, isNum(x.bytes) ? fbytes(x.bytes) : ""), saveBtn(job.id, name, "art-dl-" + idOf(name)));
     })))));
     if (!a) return;
     const viewer = card(h("h2", { id: "artifact-title", tabindex: "-1", "data-tip": a.text !== undefined ? fint(a.text.length) + " characters, shown as plain text. Nothing in an artifact is rendered or executed." : null }, code(a.name)),
@@ -6789,6 +6805,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     out.push(viewer);
   }
   async function openArtifact(jobId, name) {
+    if (!SHOWN_AS_TEXT.test(name)) { const b = document.getElementById("art-dl-" + idOf(name)); if (b) b.click(); return; }      // a Word file is not text: it is downloaded
     const J = state.jobs;
     J.artifact = { job: jobId, name: name, loading: true };
     renderRunPanel(J.detail);
@@ -7068,12 +7085,13 @@ p.sa-meta { margin: 0; white-space: normal; }
   function outcomeTabs(job) {
     const r = job.result || {}, v = r.verification && typeof r.verification === "object" ? r.verification : null, files = runFiles(job), docs = runDocs(job), cited = runCited(job), text = runAnswer(job);
     const toTab = function (id) { insp.tab = id; openStageInspector(job, deriveRun(job), "outcome", ui.ws && state.view === "workspace" ? "ws" : null, id, true); };
-    const cite = { names: runNames(job), open: function (n) { if (files.some(function (f) { return f.name === n; })) { showResultFile(job, n); toTab("files"); } else toTab("sources"); } };
+    const cite = { names: runNames(job), open: function (n) { if (files.some(function (f) { return f.name === n; })) { if (SHOWN_AS_TEXT.test(n)) showResultFile(job, n); else resultFile = job.id + "|" + n; toTab("files"); } else toTab("sources"); } };
     const report = !text && files.find(function (f) { return f.name === "report.md"; });      // a run from before answers were kept beside the files
     const tabs = [{ id: "answer", label: "Answer", render: function (out) {
       if (job.error) out.push(callout(job.status === "cancelled" ? "info" : "bad", h("p", null, String(job.error))));
       if (job.status === "awaiting_review") out.push(callout("warn", h("p", null, h("strong", null, "Waiting for an approver. "), "It counts as completed only once the review is decided.")));
       if (jobActive(job)) { out.push(muted("The result is written when the run finishes.")); return; }
+      abilityNotes(job).forEach(function (n) { out.push(n); });
       if (job.objective) out.push(h("p", { class: "result-ask" }, String(job.objective)));
       if (text) out.push(richText(text, cite)); else if (report) out.push(resultFileView(job, "report.md")); else if (!job.error) out.push(muted(files.length ? "This run left files and no written answer." : "This run left no answer."));
       const marks = checkMarks(job);
@@ -7098,10 +7116,10 @@ p.sa-meta { margin: 0; white-space: normal; }
       const open = files.find(function (f) { return job.id + "|" + f.name === resultFile; }) || (files.length === 1 ? files[0] : null);
       out.push(h("ul", { class: "plain result-list" }, files.map(function (f) {
         const on = !!open && open.name === f.name;
-        return h("li", { class: on ? "on" : null }, icon("file", "muted"), h("button", { type: "button", class: "rowbtn grow", id: "rf-" + idOf(f.name), "aria-pressed": on ? "true" : "false", onclick: function () { showResultFile(job, f.name); inspectorRender(); } }, String(f.name)),
-          h("span", { class: "xs muted num" }, isNum(f.bytes) ? fbytes(f.bytes) : ""));
+        return h("li", { class: on ? "on" : null }, icon("file", "muted"), h("button", { type: "button", class: "rowbtn grow", id: "rf-" + idOf(f.name), "aria-pressed": on ? "true" : "false", onclick: function () { if (SHOWN_AS_TEXT.test(f.name)) showResultFile(job, f.name); else resultFile = job.id + "|" + f.name; inspectorRender(); } }, String(f.name)),
+          h("span", { class: "xs muted num" }, isNum(f.bytes) ? fbytes(f.bytes) : ""), saveBtn(job.id, String(f.name), "rf-dl-" + idOf(f.name)));
       })));
-      if (open) {
+      if (open && SHOWN_AS_TEXT.test(open.name)) {
         const have = resultFiles.get(job.id + "|" + open.name);
         out.push(section(open.name, have && have.text ? copyBtn(function () { return have.text; }, "File text") : null, resultFileView(job, open.name)));
       }
@@ -7113,9 +7131,9 @@ p.sa-meta { margin: 0; white-space: normal; }
         x ? ["Execution", execLabel(x.path) + (x.requested === "auto" ? ", chosen by Auto" : "")] : null,
         x && Array.isArray(x.why) && x.why.length ? ["Why", x.why.join(" ")] : null,
         ["Duration", isNum(t.active_s) ? duration(t.active_s) : job.started_at ? between(job.started_at, job.finished_at || null) : null],
-        t.approval ? ["Waiting for approval", duration(t.approval.waiting_s)] : null,
+        t.approval ? ["Waiting for approval", duration(t.approval.waiting_s)] : null].concat(abilityFacts(job), [
         mt ? ["Work", plural(mt.llm_calls || 0, "model call") + ", " + plural(mt.tool_calls || 0, "tool call") + ", " + (fk((mt.prompt_tokens || 0) + (mt.completion_tokens || 0)) || "0") + " tokens"] : null,
-        ["Run", h("span", { class: "copyrow" }, h("span", { class: "grow mono xs" }, job.id), copyBtn(job.id, "Run ID"))]]));
+        ["Run", h("span", { class: "copyrow" }, h("span", { class: "grow mono xs" }, job.id), copyBtn(job.id, "Run ID"))]])));
     } });
     return tabs;
   }
@@ -7131,6 +7149,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     (Array.isArray(x.escalations) ? x.escalations : []).forEach(function (s) {
       put(c.body, h("p", { class: "small exec-up" }, icon("arrow-up", "sm"), h("strong", null, execLabel(s.from) + " → " + execLabel(s.to)), " ", String(s.why)));
     });
+    if (x.stayed) put(c.body, h("p", { class: "small muted" }, "Stayed on " + execLabel(x.path) + ". " + String(x.stayed)));
     if (x.suggestion) put(c.body, h("p", { class: "small muted" }, String(x.suggestion)));
     put(c.body, h("div", { class: "stats" },
       stat("Agents working", isNum(t.active_s) ? duration(t.active_s) : null, { tip: "From start to end of the run, without the time in the queue or with a reviewer." }),
@@ -7307,6 +7326,156 @@ p.sa-meta { margin: 0; white-space: normal; }
         q.near ? h("p", { class: "small desk-near" }, h("span", { class: "muted" }, "Beside it: "), String(q.near)) : null, token, h("div", { class: "row wrap" }, once, site, no), msg));
   }
 
+  // ==== 428-abilities.js ============================================
+  // ============================================================ What a run lacks: the question, the list of tools, what stayed undone
+  function abilityFeature() { const f = state.system && state.system.features && state.system.features.abilities; return f || null; }
+  function abilityLast(job, types) { const evs = job && Array.isArray(job.events) ? job.events : []; for (let i = evs.length - 1; i >= 0; i--) if (types.indexOf(evs[i].type) >= 0) return evs[i]; return null; }
+
+  // ---- the one question, above the composer: add it, do without it, or stop
+  const abAsk = { sig: "", tick: null };
+  async function abilityWatch(job, host) {
+    const clear = function () { abAsk.sig = ""; if (abAsk.tick) { clearInterval(abAsk.tick); abAsk.tick = null; } if (host.firstChild) swap(host, []); };
+    const last = job && jobActive(job) ? abilityLast(job, ["ability_question", "ability_answer", "ability"]) : null, p = last ? last.payload || {} : {};
+    if (last && last.type === "ability" && p.action === "adding") {
+      const sig = job.id + "|adding|" + last.seq;
+      if (sig === abAsk.sig) return;
+      clear(); abAsk.sig = sig;
+      swap(host, [abilityAdding(p, last.ts)]);
+      return;
+    }
+    if (!last || last.type !== "ability_question") { clear(); return; }
+    const sig = job.id + "|" + p.step;
+    if (sig === abAsk.sig) return;
+    let got;
+    try { got = await api("/api/jobs/" + encodeURIComponent(job.id) + "/ability"); } catch (_) { return; }        // the next round asks again
+    clear();
+    if (!got || !got.waiting) return;
+    abAsk.sig = sig;
+    swap(host, [abilityQuestion(job, got.waiting, host)]);
+  }
+  function abilityAdding(p, since) {
+    const time = h("span", { class: "muted num" }, between(since));
+    abAsk.tick = setInterval(function () { if (!time.isConnected) { clearInterval(abAsk.tick); abAsk.tick = null; return; } time.textContent = between(since); }, 1000);
+    return h("div", { class: "sa-ask ab-ask" }, h("p", { class: "sa-ask-title" }, st("run", "Adding " + String(p.tool || "the tool")), " ", time));
+  }
+  function abilityQuestion(job, q, host) {
+    const direct = state.mode !== "gateway", mine = q.kind === "own", msg = h("p", { class: "form-msg", role: "alert" });
+    const token = direct ? h("input", { type: "password", id: "ab-tok", autocomplete: "off", autocapitalize: "off", spellcheck: "false", placeholder: "Approver token", "aria-label": "Approver token" }) : null;
+    const send = async function (answer) {
+      if (locked(yes)) return;
+      const tok = token ? token.value.trim() : null;
+      if (answer === "add" && token && !PRINTABLE.test(tok || "")) { msg.textContent = "Enter the approver token."; token.focus(); return; }
+      if (token) token.value = "";
+      const all = [yes, no, stop];
+      all.forEach(function (b) { lock(b, true); });
+      try {
+        const o = { method: "POST", body: { step: q.step, answer: answer } };
+        if (answer === "add") o.approverToken = tok;
+        await api("/api/jobs/" + encodeURIComponent(job.id) + "/ability/" + (answer === "add" ? "add" : "refuse"), o);
+        swap(host, []);
+        if (state.view === "workspace") loadWorkspace();
+      } catch (err) {
+        if (isAuth(err)) return;
+        if (err && err.status === 409) { swap(host, []); return; }
+        msg.textContent = direct && err && err.status === 403 ? "That approver token was not accepted." : errText(err);
+        all.forEach(function (b) { lock(b, false); });
+      }
+    };
+    const yes = btn(q.error ? "Try again" : mine ? "Allow and continue" : "Add it and continue", function () { send("add"); }, { cls: "sm", icon: q.error ? "refresh" : "plus", id: "ab-yes" });
+    const no = btn("Finish without it", function () { send("without"); }, { cls: "sm ghost", id: "ab-no" });
+    const stop = btn("Stop", function () { send("stop"); }, { cls: "sm ghost", id: "ab-stop" });
+    const what = mine ? [h("p", { class: "sa-ask-title", id: "ab-q" }, "I need a tool that does not exist yet. May I write it?"),
+      h("p", { class: "small" }, String(q.why || "")),
+      h("p", { class: "small muted" }, "It works only in this run's own container, without network, and is deleted with the run."),
+      q.code ? details("ab-code-" + job.id + q.step, "The code (" + plural(q.lines || 0, "line") + ")", function () { return [h("p", { class: "xs muted" }, "It may correct this code while it works."), pre(String(q.code), "tall")]; }) : null]
+      : [h("p", { class: "sa-ask-title", id: "ab-q" }, "I can't " + String(q.does || "do this") + " yet. I can add " + String(q.tool || "a tool") + "."),
+        q.why ? h("p", { class: "small wrap-any" }, String(q.why)) : null,
+        h("p", { class: "small muted" }, "From " + String(q.source || "") + ", about " + fint(q.mb || 0) + " MB on the disk. Later runs can use it too.")];
+    return h("div", { class: "sa-ask ab-ask", role: "group", "aria-labelledby": "ab-q" }, q.error ? callout("bad", h("p", null, String(q.error))) : null, what, token, h("div", { class: "row wrap" }, yes, no, stop), msg);
+  }
+
+  // ---- with the answer: why the run ended early, and what it could not do
+  function abilityNotes(job) {
+    const r = job && job.result && typeof job.result === "object" ? job.result : {}, a = r.abilities || {}, e = r.stopped_early, out = [], miss = Array.isArray(a.missing) ? a.missing : [];
+    if (e && e.kind === "budget") out.push(callout("warn", h("p", null, h("strong", null, "Time or tokens ran out. "), "This is the best answer so far. It was not checked.")));
+    else if (e && e.kind === "stopped") out.push(callout("warn", h("p", null, String(e.why || ""))));
+    if (miss.length) {
+      out.push(callout("warn", [h("p", null, h("strong", null, "What this run could not do")), ul(miss.map(function (m) { return [String(m.what || "").replace(/[.\s]+$/, ""), h("span", { class: "muted" }, ": " + String(m.why || ""))]; }))],
+        copyBtn(function () { return abilityReport(job); }, "Report for a developer")));
+    }
+    return out;
+  }
+  // What a developer needs to add an ability to the app. The app never changes itself.
+  function abilityReport(job) {
+    const a = (job.result || {}).abilities || {}, list = function (title, rows) { return rows && rows.length ? ["", title].concat(rows) : []; };
+    return ["Missing in Sovereign AI Workforce", "", "Run: " + job.id, "Asked for: " + String(job.objective || "")]
+      .concat(list("Could not be done:", (a.missing || []).map(function (m) { return "- " + m.what + (m.ability ? " [" + m.ability + "]" : "") + ": " + m.why; })),
+        list("Files:", runDocs(job).slice(0, 20).map(function (d) { return "- " + [d.type || "file", isNum(d.bytes) ? fsize(d.bytes) : null].filter(Boolean).join(", "); })),
+        list("Tools added in this run:", (a.added || []).map(function (x) { return "- " + x.tool; })),
+        list("Tools the run wrote for itself:", (a.written || []).map(function (x) { return "- " + x.name + ": " + x.purpose; }))).join("\n") + "\n";
+  }
+  function abilityFacts(job) {
+    const a = ((job.result || {}).abilities) || {}, added = a.added || [], written = a.written || [];
+    return [added.length ? ["Tools added", added.map(function (x) { return x.tool; }).join(", ")] : null,
+      written.length ? [tipped("Tools it wrote", "They are in this run's own container and go with it when the run is deleted."), written.map(function (x) { return x.name + " (" + x.purpose + ")"; }).join("; ")] : null];
+  }
+
+  // ---- a file the run wrote, as it is
+  const SHOWN_AS_TEXT = /\.(md|markdown|txt|csv|tsv|json|jsonl|xml|html?|ya?ml|log|py|js|css|sql|ini|toml|srt|vtt)$/i;
+  async function saveArtifact(jobId, name, b) {
+    lock(b, true);
+    try {
+      const blob = await api("/api/jobs/" + encodeURIComponent(jobId) + "/artifacts/" + encodeURIComponent(name) + "?download=true", { as: "blob" }), url = URL.createObjectURL(blob);
+      const a = h("a", { href: url, download: name, hidden: true });
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    } catch (err) { if (!isAuth(err)) notify("error", "Could not download " + name + ": " + errText(err)); }
+    lock(b, false);
+  }
+  function saveBtn(jobId, name, id) { return iconBtn("download", "Download " + name, function (b) { saveArtifact(jobId, name, b); }, { cls: "sm", id: id || null, tip: "Download" }); }
+
+  // ---- Spark health: the tools runs can use
+  const abList = { got: undefined, at: 0, asking: false };
+  function abilityLoad(again) {
+    if (abList.asking) return;
+    abList.asking = true;
+    api("/api/abilities").then(function (r) { abList.got = r; }, function () { if (abList.got === undefined) abList.got = null; }).then(function () {
+      abList.asking = false; abList.at = Date.now();
+      if (state.view === "health") renderHealth(true);
+      if (abList.got && abList.got.busy) setTimeout(abilityLoad, 2500);
+    });
+  }
+  function healthAbilities() {
+    if (!abilityFeature() || !abilityFeature().enabled) return null;
+    if (Date.now() - abList.at > 30000) abilityLoad();
+    const g = abList.got;
+    if (g === null) return null;
+    const c = card(h("h2", null, tipped("Tools for runs", "What the sandbox of the runs has on board. A run that lacks one asks for it. Tools come only from Debian and PyPI, in fixed or recorded versions, and work without network.")));
+    c.id = "h-abilities";
+    if (!g) { put(c.body, skeleton(2)); return c; }
+    c.body.className = "card-body flush";
+    if (g.error) put(c.body, h("div", { class: "card-pad" }, callout("bad", h("p", null, String(g.error.text)))));
+    put(c.body, h("ul", { class: "list" }, g.abilities.map(function (a) {
+      const busy = g.busy && g.busy.key === a.key;
+      return h("li", null, h("span", { class: "grow" }, h("span", { class: "list-title", "data-tip": a.installed && Array.isArray(a.packages) ? a.packages.join("\n") : null, tabindex: a.installed ? "0" : null }, a.title), h("span", { class: "list-sub" }, a.source + " · about " + fint(a.mb) + " MB")),
+        busy ? st("run", g.busy.action === "add" ? "Adding" : "Removing") : a.installed ? st("ok", "Added") : null,
+        busy ? null : a.installed ? btn("Remove…", function () { abilityChange(a, "remove"); }, { cls: "sm ghost", id: "ab-rm-" + a.key })
+          : btn("Add…", function () { abilityChange(a, "add"); }, { cls: "sm", id: "ab-add-" + a.key, tip: g.can_add ? null : "Not possible: " + g.why_not }));
+    })));
+    return c;
+  }
+  function abilityChange(a, what) {
+    const direct = state.mode !== "gateway", tok = direct ? h("input", { type: "password", id: "ab-chg-tok", autocomplete: "off", spellcheck: "false", "aria-label": "Approver token", placeholder: "Approver token" }) : null;
+    confirmDialog({ title: what === "add" ? "Add " + a.tool + "?" : "Remove " + a.tool + "?",
+      lines: [what === "add" ? "Downloaded from " + a.source + ", about " + fint(a.mb) + " MB on the disk." : "A run that needs it asks for it again."], extra: tok,
+      confirmLabel: what === "add" ? "Add" : "Remove",
+      run: async function () {
+        const o = { method: "POST", approverToken: tok ? tok.value.trim() : null };
+        await api("/api/abilities/" + encodeURIComponent(a.key) + "/" + what, o);
+        abList.at = 0; abilityLoad();
+      } });
+  }
+
   // ==== 43-workspace.js =============================================
   // ============================================================ Agent workspace
   // One run drawn as a workflow: router -> planner -> the agents that worked on each subtask ->
@@ -7353,7 +7522,8 @@ p.sa-meta { margin: 0; white-space: normal; }
       W.listHost = rowKeys(h("div", { class: "ws-list", hidden: true }));
       // The graph is the page. The composer lies over its lower edge, always in reach; the graph is fitted above it.
       W.ask = h("div", { class: "ws-ask", role: "status" });
-      W.dock = h("div", { class: "ws-dock" }, W.ask, W.composer.el);
+      W.askTool = h("div", { class: "ws-ask", role: "status" });
+      W.dock = h("div", { class: "ws-dock" }, W.askTool, W.ask, W.composer.el);
       W.stage = h("div", { class: "ws-stage" }, W.canvas, W.listHost, W.dock);
       put(root, W.headHost, W.toolbar, W.stage);
       wsBindCanvas();
@@ -7426,6 +7596,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     }
     renderWorkspace();
     deskWatch(W.detail, W.run, W.ask);
+    abilityWatch(W.detail, W.askTool);
     if (W.ended && W.ended === W.job && W.detail) wsAnnounce(W.detail);
     if (state.token && !document.hidden && state.view === "workspace" && (jobActive(W.detail) || list.some(jobActive))) {
       jobTimer = setTimeout(function () { jobTimer = null; loadWorkspace(); }, JOB_POLL_MS);
@@ -10712,6 +10883,7 @@ p.sa-meta { margin: 0; white-space: normal; }
     out.push(h("div", { class: "grid" }, healthSpark(s), healthModel(s)));
     out.push(healthResources(s));
     out.push(healthDocuments());
+    out.push(healthAbilities());
     out.push(healthTasks(s));                        // nothing when no task has run
     out.push(healthConfig(s));
     swap(body, out);

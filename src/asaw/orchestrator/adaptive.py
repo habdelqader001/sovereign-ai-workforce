@@ -39,8 +39,13 @@ _CONSEQUENCE = re.compile(r"\b(before (?:we|i|they) (?:pay|sign|approve|file|sub
                           r"penalt\w+|breach|liabilit\w+|lawsuit|litigation|dispute)\b", re.I)
 _DOMAIN = re.compile(r"\b(legal|lawyer|court|complian\w+|regulat\w+|statutory|gdpr|audit\w*|tax(?:es|ation)?|payroll|fraud|medical|clinical|patients?|diagnos\w+|dosage|"
                      r"safety|hazard\w*|sanctions?|board|investors?|finance director|cfo|contract\w*|due diligence)\b", re.I)
-_FILE = re.compile(r"\b(csv|json|spreadsheet|excel|xlsx|markdown|text file|as a file|export|download|save (?:it|them|this|the)|file (?:with|of|for|listing)|files?\b(?= (?:per|for each)))", re.I)
-_TYPES = {"csv": r"\b(csv|spreadsheet|excel|xlsx)\b", "json": r"\bjson\b", "md": r"\b(markdown|\.md)\b"}
+_PICTURES = re.compile(r"\b(screen ?shots?|pictures?|images?|photos?|photographs?|illustrat\w+)\b", re.I)
+OFFICE = ("docx", "xlsx", "pptx")
+_FILE = re.compile(r"\b(csv|json|spreadsheet|excel|xlsx|markdown|text file|as a file|export|download|save (?:it|them|this|the)|word|docx|powerpoint|pptx|pdf|slides?|slide deck|file (?:with|of|for|listing)|files?\b(?= (?:per|for each)))", re.I)
+_MAKE = r"\b(?:write|draft|prepare|produce|create|compose|make|generate|build|compile|export|convert|save|put|turn|deliver|give me|into|as|in)\b"
+_TYPES = {"csv": r"\bcsv\b", "xlsx": r"\b(spreadsheet|excel|xlsx|workbook)\b",
+          "docx": r"\b(docx|(?:(?:ms|microsoft) )?word (?:document|doc|file|report)|(?:in|as|into|to|a) (?:ms |microsoft )?word)\b(?! or| for word)",
+          "pptx": r"\b(pptx|power ?point|slide deck)\b", "pdf": _MAKE + r" (?:it |them |this |the result )?(?:as |into |in |to )?(?:an? )?pdf\b", "json": r"\bjson\b", "md": r"\b(markdown|\.md)\b"}
 
 
 @dataclass
@@ -63,6 +68,8 @@ class Signals:
     unreadable: int = 0
     wants_files: list[str] = field(default_factory=list)      # the endings asked for
     wants_report: bool = False
+    wants_pictures: bool = False          # pictures are to be in the file
+    videos: int = 0
     complexity: int = 0
     risk: str = "low"
     points: list[str] = field(default_factory=list)           # what the complexity is made of
@@ -96,7 +103,9 @@ def read(objective: str, docs: DocumentSet | None) -> Signals:
     s.analysis, s.judgement, s.thorough = _seen(_ANALYSIS, text), _seen(_JUDGEMENT, text), _seen(_THOROUGH, text)
     s.writing = _seen(_WRITING, text) if re.search(r"\b(write|draft|prepare|produce|create|compose|make|generate|build|give me)\b", text, re.I) else []
     s.wants_files = [end for end, pattern in _TYPES.items() if re.search(pattern, text, re.I) and _FILE.search(text)]
-    s.wants_report = bool(s.writing)
+    s.wants_files = [f for f in s.wants_files if f not in (*OFFICE, "pdf") or re.search(_MAKE, text, re.I)]
+    s.wants_report = bool(s.writing) and not set(s.wants_files) & {"docx", "pptx", "pdf"}
+    s.wants_pictures = bool(set(s.wants_files) & {"docx", "pptx", "pdf"} and _PICTURES.search(text))
     letters = [c for c in text if c.isalpha()]
     s.readable_words = bool(letters) and sum(c.isascii() for c in letters) >= 0.7 * len(letters)
     if docs is not None:
@@ -107,7 +116,8 @@ def read(objective: str, docs: DocumentSet | None) -> Signals:
                 e = docs.entry(doc_id)
             except NoSuchDocument:
                 continue
-            s.chars += int(e.get("chars") or e.get("bytes") or 0)
+            s.chars += int(e.get("chars") or (e.get("bytes") if e.get("legacy") or e.get("kind") in ("text", "code") else 0) or 0)
+            s.videos += e.get("kind") == "video" and e.get("status") != "stored"
             s.tables += e.get("kind") == "spreadsheet" or doc_id.lower().endswith((".csv", ".tsv"))
             s.pictures += bool(e.get("look_count")) or e.get("kind") == "image"
             s.unreadable += e.get("status") == "stored"
@@ -143,6 +153,7 @@ class Choice:
     independent_required: bool = False    # the policy asks for a second agent's check whatever the path
     first: str = ""
     escalations: list[dict[str, str]] = field(default_factory=list)
+    stayed: str = ""                      # why a lighter path was not followed by the next one although points were open
 
     def __post_init__(self) -> None:
         self.first = self.first or self.path
@@ -158,7 +169,7 @@ class Choice:
 
     def record(self) -> dict[str, Any]:
         return {"requested": self.requested, "path": self.path, "started_as": self.first, "why": self.why, "signals": self.signals.record(),
-                "escalations": self.escalations, "raised_by_policy": self.raised_by_policy}
+                "escalations": self.escalations, "raised_by_policy": self.raised_by_policy, **({"stayed": self.stayed} if self.stayed else {})}
 
 
 def rules() -> dict[str, Any]:

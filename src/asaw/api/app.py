@@ -20,10 +20,13 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi import Path as Path_
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
 from .. import db, pipeline
+from ..abilities import own as own_tools
+from ..abilities import session as ability_session
+from ..abilities import setup as abilities
 from ..agent_memory import store as memory_store
 from ..config import settings
 from ..desktop import box as desktop_box
@@ -69,6 +72,7 @@ async def lifespan(_: FastAPI):
     if orphaned:
         log(logger, "orphaned_jobs_failed", jobs=orphaned)
     removal.finish_removals()
+    threading.Thread(target=own_tools.tidy, daemon=True, name="run-containers").start()      # Docker may be slow to answer
     if not db.query("SELECT 1 FROM jobs WHERE status='running' LIMIT 1"):      # no other process is running a job
         stopped = toolbox.leftover_containers()          # parser sandboxes of a job that was cut off
         if stopped:
@@ -167,6 +171,7 @@ def system() -> dict[str, Any]:
                       "model_control": {"enabled": True},
                       "desktop": desktop_live.rules(),
                       "system_assistant": {"enabled": True, "session_permission": sysadmin.session_rules()["allowed"], "screen": sysadmin.session_rules()["screen"]},
+                      "abilities": {"enabled": abilities.enabled()},
                       "delete_runs": True}
     st["model_control"] = control.state(st, _running_tasks())     # a load in progress, and what would refuse one now
     return st
@@ -861,24 +866,74 @@ def _desktop_answer(job_id: str, step: int, answer: str, actor: str) -> dict[str
     return {"ok": True}
 
 
+# -- abilities: tools the sandbox lacks, added when a run needs one (see asaw.abilities) ----------
+class AbilityAnswer(BaseModel):
+    step: int
+    answer: str = "add"                      # add; or without: finish without it; or stop the run
+
+
+@app.get("/api/abilities", dependencies=[Depends(require_api)])
+def ability_list() -> dict[str, Any]:
+    return abilities.status()
+
+
+@app.post("/api/abilities/{key}/{action}")
+def ability_change(key: str = Path_(pattern=r"^[a-z]{2,20}$"), action: str = Path_(pattern=r"^(add|remove)$"), actor: str = Depends(require_approver)) -> dict[str, Any]:
+    try:
+        return abilities.start(action, key, actor)
+    except abilities.AbilityError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/jobs/{job_id}/ability", dependencies=[Depends(require_api)])
+def job_ability(job_id: str = Path_(pattern=JOB_ID)) -> dict[str, Any]:
+    """The question about a missing tool that waits for a person, and what is being added now."""
+    row = db.one("SELECT payload FROM job_events WHERE job_id=? AND type='ability' ORDER BY seq DESC LIMIT 1", [job_id])
+    last = db.loads(row["payload"], {}) if row else {}
+    return {"waiting": ability_session.waiting(job_id), "adding": last if last.get("action") == "adding" else None}
+
+
+@app.post("/api/jobs/{job_id}/ability/add")
+def job_ability_add(req: AbilityAnswer, job_id: str = Path_(pattern=JOB_ID), actor: str = Depends(require_approver)) -> dict[str, Any]:
+    return _ability_answer(job_id, req.step, "add", actor)
+
+
+@app.post("/api/jobs/{job_id}/ability/refuse", dependencies=[Depends(require_api)])
+def job_ability_refuse(req: AbilityAnswer, job_id: str = Path_(pattern=JOB_ID)) -> dict[str, Any]:
+    if req.answer not in ("without", "stop"):
+        raise HTTPException(status_code=400, detail="the answer is without or stop")
+    return _ability_answer(job_id, req.step, req.answer, "operator")
+
+
+def _ability_answer(job_id: str, step: int, answer: str, actor: str) -> dict[str, Any]:
+    try:
+        ability_session.answer(job_id, step, answer, actor)
+    except KeyError as exc:
+        raise HTTPException(status_code=409, detail="this question no longer waits for an answer") from exc
+    return {"ok": True}
+
+
 @app.get("/api/deleted-jobs", dependencies=[Depends(require_api)])
 def deleted_jobs(limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
     return {"deleted": removal.deletions(limit)}
 
 
 @app.get("/api/jobs/{job_id}/artifacts/{name}", dependencies=[Depends(require_api)])
-def job_artifact(job_id: str, name: str) -> Any:
+def job_artifact(job_id: str, name: str, download: bool = False) -> Any:
     # The artifacts folder is written by sandboxed code, which can put a link there or swap the folder for one.
     # Only a regular file directly inside the real folder is served.
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", job_id):
         raise HTTPException(status_code=404, detail="unknown job")
     try:
-        text = safefiles.read_file(workflow.job_dir(job_id) / "workspace" / "artifacts", name)
+        data = safefiles.read_bytes(workflow.job_dir(job_id) / "workspace" / "artifacts", name, 200 << 20 if download else safefiles.MAX_READ_BYTES)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="no such artifact") from exc
     except safefiles.UnsafePath as exc:
         raise HTTPException(status_code=400, detail="invalid artifact name") from exc
-    return PlainTextResponse(text)
+    if download:                             # the file as it is; the browser saves it and never shows it
+        plain = re.sub(r"[^A-Za-z0-9 ._-]", "_", name)[:120]
+        return Response(data, media_type="application/octet-stream", headers={"Content-Disposition": f'attachment; filename="{plain}"', "X-Content-Type-Options": "nosniff"})
+    return PlainTextResponse(data.decode("utf-8", errors="replace"))
 
 
 # -- benchmarks and approvals -------------------------------------------------

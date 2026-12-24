@@ -22,6 +22,7 @@ from typing import Any
 
 from ..sandbox import safefiles
 from .box import detect
+from .box.clock import picture_of
 
 EXTRACTED = "_extracted"
 TREE = "_tree"
@@ -124,7 +125,7 @@ def clean_parts(raw: Any, text_bytes: int) -> dict[str, list[dict[str, Any]]]:
     parts, outline = [], []
     reached, numbers = 0, set()
     for p in (raw.get("parts") if isinstance(raw.get("parts"), list) else [])[:500000]:
-        if not isinstance(p, dict) or p.get("kind") not in ("page", "sheet", "slide"):
+        if not isinstance(p, dict) or p.get("kind") not in ("page", "sheet", "slide", "frame"):
             continue
         start, end = _count(p.get("start")), _count(p.get("end"))
         if end < start or end > text_bytes:
@@ -380,6 +381,27 @@ class DocumentSet:
     def page_image(self, doc_id: str, page: int) -> bytes | None:
         return self.derived_bytes(doc_id, f"pages/p-{int(page):04d}.jpg", 40 << 20) or None
 
+    def moment_image(self, doc_id: str, at: float, part: str = "") -> bytes | None:
+        """The picture of a video at a moment, when it was taken before."""
+        return self.derived_bytes(doc_id, picture_of(at, part), 40 << 20) or None
+
+    @staticmethod
+    def picture_in(folder: Path, rel: str) -> bytes | None:
+        """A picture a parser sandbox left in a folder of its own."""
+        try:
+            dfd = safefiles.open_folder(folder)
+        except (FileNotFoundError, safefiles.UnsafePath, OSError):
+            return None
+        try:
+            return _slurp(_walk(dfd, rel.split("/")), 40 << 20) or None
+        except (FileNotFoundError, safefiles.UnsafePath, OSError):
+            return None
+        finally:
+            os.close(dfd)
+
+    def label(self, doc_id: str, page: int) -> str:
+        return next((p["label"] for p in self.parts(doc_id)["parts"] if p["n"] == page), str(page))
+
     def read_pages(self, doc_id: str) -> list[int]:
         """Pages of a document whose text was read off a picture so far."""
         try:
@@ -452,12 +474,13 @@ class DocumentSet:
         status = entry.get("status")
         look = int(entry.get("look_count") or 0)
         if entry.get("paged") and entry.get("pages"):
-            unit = {"spreadsheet": "sheet", "presentation": "slide", "image": "picture"}.get(entry["kind"], "page")
+            unit = {"spreadsheet": "sheet", "presentation": "slide", "image": "picture", "video": "picture"}.get(entry["kind"], "page")
             bits.append(plural(int(entry["pages"]), unit))
         if status in ("read", "partial") and entry.get("chars"):
             bits.append(f"{int(entry['chars']):,} characters")
         if status == "visual":
             bits.append("a picture: read_document reads it with the vision model" if entry["kind"] == "image"
+                        else "taken over its length: read_document says what each shows, view_document looks at any moment" if entry["kind"] == "video"
                         else "pictures of pages: read_document reads them with the vision model")
         elif look:
             bits.append(f"{plural(look, 'page')} are pictures")
@@ -521,12 +544,14 @@ class DocumentSet:
             lines.append(f"Text: {meta['chars']:,} characters, {meta['lines']:,} lines" + (f", stored as {meta['encoding']}" if meta["encoding"] not in ("", "utf-8") else ""))
         paged = parts["parts"]
         if paged:
-            unit = {"sheet": "Sheets", "slide": "Slides"}.get(paged[0]["kind"], "Pages" if meta["kind"] != "image" else "Pictures")
+            unit = {"sheet": "Sheets", "slide": "Slides", "frame": "Pictures"}.get(paged[0]["kind"], "Pages" if meta["kind"] != "image" else "Pictures")
             lines.append(f"{unit}: {len(paged)}")
             if paged[0]["kind"] in ("sheet", "slide"):
                 for p in paged[:60]:
                     size = f" ({plural(p['rows'], 'row')}, {plural(p.get('columns', 0), 'column')})" if "rows" in p else ""
                     lines.append(f"  {p['n']}. {p['label']}{size}")
+            if paged[0]["kind"] == "frame":
+                lines.append("  Taken at (page number, minute:second): " + ", ".join(f"{p['n']} = {p['label']}" for p in paged[:80]))
             empty = [p["n"] for p in paged if p.get("empty")]
             if empty:
                 done = set(self.read_pages(doc_id))
@@ -546,7 +571,7 @@ class DocumentSet:
         if meta["metadata"]:
             facts = {k: v for k, v in meta["metadata"].items() if k != "sheets" and v not in ("", None)}
             if facts:
-                lines.append("Recorded in the file: " + "; ".join(f"{k}: {json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v}" for k, v in list(facts.items())[:24])[:1800])
+                lines.append(("Measured by a program: " if meta["kind"] == "video" else "Recorded in the file: ") + "; ".join(f"{k}: {json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v}" for k, v in list(facts.items())[:24])[:1800])
         box = f"/data/{doc_id}"
         code = [f"the file itself: {box}"]
         if meta["text"] == "text.md":

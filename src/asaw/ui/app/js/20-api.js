@@ -32,7 +32,7 @@
   async function api(path, opts) {
     const o = opts || {}, viaGateway = state.mode === "gateway";
     const token = o.token !== undefined ? o.token : state.token;
-    const headers = { "Accept": o.as === "text" ? "text/plain" : "application/json" };
+    const headers = { "Accept": o.as === "text" ? "text/plain" : o.as === "blob" ? "*/*" : "application/json" };
     let body;
     if (o.body !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(o.body); }
     else if (o.raw !== undefined) { headers["Content-Type"] = "application/octet-stream"; body = o.raw; }
@@ -70,6 +70,9 @@
     }
     if (o.as === "text") {
       try { return await res.text(); } catch (_) { throw ApiError("The response could not be read.", res.status, "parse"); }
+    }
+    if (o.as === "blob") {
+      try { return await res.blob(); } catch (_) { throw ApiError("The file could not be read.", res.status, "parse"); }
     }
     try { return await res.json(); } catch (_) { throw ApiError("The server sent a response that is not valid JSON.", res.status, "parse"); }
   }

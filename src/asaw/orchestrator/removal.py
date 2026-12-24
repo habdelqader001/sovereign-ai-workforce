@@ -1,7 +1,8 @@
 """Deleting a run: what goes, what stays, and the line that says it happened.
 
-Goes: the run's record and its audit events, its folder (documents, files it wrote, model traces), the upload it was
-made from when no other run uses it, and what the readers kept of its documents when no other run has them.
+Goes: the run's record and its audit events, its folder (documents, files it wrote, model traces), its own container
+with every tool it wrote for itself, the upload it was made from when no other run uses it, and what the readers kept of
+its documents when no other run has them.
 Stays: decisions a person made (approvals), notes in the agent memory (they have a page of their own), and one line
 in `job_deletions`: which run, when, by whom, how it had ended, how much was removed, and a hash of the record. The
 line holds nothing of what the run was about, so deleting a run really removes its content.
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import db
+from ..abilities import own
 from ..config import settings
 from ..ingest.store import DocumentSet
 from ..logging_utils import get_logger, log
@@ -80,6 +82,9 @@ def delete_job(job_id: str, actor: str = "operator") -> dict[str, Any]:
         conn.close()
 
     left = [] if aside is None or _remove(aside) else ["some files of the run"]
+    asked = any(e["type"] == "ability_question" for e in events)              # without a question there never was a container
+    if asked and not own.wipe(job_id):                        # tried again when the app starts
+        left.append("the container with the tools it wrote")
     upload = _remove_upload(str(budgets.get("documents") or ""))
     _forget_reading(read)
     log(logger, "job_deleted", job=job_id, actor=actor, events=len(events), files=files, upload=upload)

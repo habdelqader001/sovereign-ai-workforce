@@ -1,0 +1,5 @@
+/* the question about a missing tool, above the composer */
+.ab-ask { margin-bottom: var(--sp-2); box-shadow: var(--shadow-pop); }
+.ab-ask > p { margin: 0; }
+.ab-ask .det pre { max-height: 16rem; }
+.ab-ask > .sa-ask-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }

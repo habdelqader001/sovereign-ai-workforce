@@ -75,9 +75,11 @@ def validate(answer: str, *, cites: dict[str, list[str]], documents: list[str], 
     out: list[dict[str, Any]] = []
     absent = bool(_ABSENT.search(answer))
     unknown = [f"the answer cites {n}, which is not a document of this run" for n in cites["unknown"]]
-    if documents and not cites["documents"] and not unknown:
+    deliverable = [f for f in files if f.lower().endswith((".docx", ".pptx", ".xlsx", ".pdf"))]                # the answer then only says what the file holds
+    needs = bool(documents) and not (deliverable and not cites["documents"] and not unknown)
+    if needs and not cites["documents"] and not unknown:
         unknown = ["the answer names no document it rests on"]
-    out.append(check("citations", "Sources exist", unknown if documents else [], f"{len(cites['documents'])} cited" if documents else "the run had no documents", bool(documents)))
+    out.append(check("citations", "Sources exist", unknown if documents else [], f"{len(cites['documents'])} cited" if needs else "the answer goes with a file" if documents else "the run had no documents", needs))
 
     known = Known([objective, *doc_texts, *shared.said, *extra])
     count, lost = figures(answer, known)
@@ -99,7 +101,7 @@ def validate(answer: str, *, cites: dict[str, list[str]], documents: list[str], 
     if absent and documents:
         blind = not shared.searched and not set(documents) <= shared.whole and used is None
         out.append(check("absence", "Looked before saying it is missing", ["the answer says something is not there, but nothing was searched"] if blind else []))
-    missing = [f"no .{end} file was written" for end in wanted if not any(f.lower().endswith("." + end) for f in files)]
+    missing = [f"no .{end} file was written" for end in wanted if not any(f.lower().endswith((".xlsx", ".csv") if end == "xlsx" else "." + end) for f in files)]
     if files or wanted or file_issues:
         out.append(check("files", "Files load", missing + list(file_issues), f"{len(files)} written" if files else ""))
     if not answer.strip():
@@ -107,7 +109,7 @@ def validate(answer: str, *, cites: dict[str, list[str]], documents: list[str], 
     problems = [p for c in out for p in c["problems"]]
     checked = any(c["passed"] is not None for c in out)      # "no problem found" is not the same as "checked"
     return {"passed": not problems, "checked": checked, "checks": out, "problems": problems, "figures_checked": count,
-            "calculated": used is not None, "not_covered": f"Checked by a program: sources, figures, calculations and files. Not whether the question was understood. Whole numbers up to {SMALL} are not looked up."
+            "calculated": used is not None, "not_covered": f"Checked by a program: sources, figures, calculations and files. Not whether the question was understood" + (f", nor the text in {', '.join(deliverable[:3])}" if deliverable else "") + f". Whole numbers up to {SMALL} are not looked up."
             if checked else "Nothing in this answer could be checked by a program: it rests on what the model knows, not on a document or a computed result."}
 
 

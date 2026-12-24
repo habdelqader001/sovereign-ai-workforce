@@ -1,9 +1,10 @@
   // ============================================================ Runs & traces
+  function jobStatusEl(j) { return j.waits && jobActive(j) ? badge("wait", "Waiting for you") : statusEl("job", j.status); }
   const RUN_FILTERS = [
     { value: "all", label: "All", test: function () { return true; } },
     { value: "active", label: "Active", test: jobActive },
     { value: "done", label: "Completed", test: function (j) { return j.status === "completed"; } },
-    { value: "attn", label: "Needs a look", test: function (j) { return j.status === "completed_with_warnings" || j.status === "awaiting_review"; }, tip: "Completed with warnings, or held for human review" },
+    { value: "attn", label: "Needs a look", test: function (j) { return j.status === "completed_with_warnings" || j.status === "awaiting_review" || !!j.waits; }, tip: "Completed with warnings, or held for human review" },
     { value: "failed", label: "Failed or cancelled", test: function (j) { return j.status === "failed" || j.status === "cancelled" || j.status === "rejected_in_review"; } }
   ];
   const EVENT_FILTERS = [["all", "All"], ["model", "Model calls"], ["tool", "Tools"], ["policy", "Policy"], ["check", "Checks"]];
@@ -108,7 +109,7 @@
         const box = picked ? h("input", { type: "checkbox", id: "pick-" + idOf(j.id), "aria-label": "Select " + compact(wsRunName(j), 80), "data-tip": keep || null, onclick: function (ev) { ev.stopPropagation(); flip(); } }) : null;
         if (box) { box.checked = picked.has(j.id); box.disabled = !!keep; }
         return { selected: !!picked && picked.has(j.id), onClick: picked ? flip : function () { openJob(j.id); }, cells: (picked ? [box] : []).concat([
-          statusEl("job", j.status),
+          jobStatusEl(j),
           h("div", { class: "cell-main" },
             h("button", { type: "button", class: "rowbtn clamp-1", id: "job-" + idOf(j.id), "data-rowbtn": "", "data-tip": j.objective && String(j.objective).length > 90 ? compact(j.objective, 600) : null,
               onclick: function () { openJob(j.id); } }, j.objective ? compact(j.objective, 200) : j.id),
@@ -727,6 +728,8 @@
           active && !job.cancel_requested ? btn("Cancel run…", function () { confirmCancel(job); }, { cls: "danger", id: "job-cancel" }) : null)),
       state.jobs.detailError ? staleBox("The last refresh failed: " + state.jobs.detailError) : null,
       job.error ? callout(job.status === "cancelled" ? "info" : "bad", h("p", null, String(job.error))) : null,
+      active && job.waits ? callout("warn", h("p", null, h("strong", null, "Waiting for your answer. "), "The run has a question."), btn("Answer", function () { openWorkspace(job.id); }, { cls: "sm" })) : null,
+      active ? null : abilityNotes(job),
       job.status === "awaiting_review" ? callout("warn", h("p", null, h("strong", null, "Held for review. "), "An approver decides whether it counts as completed."),
         btn("Open approvals", function () { go("approvals"); }, { cls: "sm" })) : null
     ]);
@@ -888,9 +891,9 @@
       docs.body.className = "card-body flush";
       const rich = r.documents.some(function (d) { return d && d.type; }), listed = r.documents.slice(0, 300);
       const readCell = function (d) {
-        const pages = isNum(d.pages) ? plural(d.pages, d.kind === "spreadsheet" ? "sheet" : d.kind === "presentation" ? "slide" : d.kind === "image" ? "picture" : "page") : null;
+        const pages = isNum(d.pages) ? plural(d.pages, d.kind === "spreadsheet" ? "sheet" : d.kind === "presentation" ? "slide" : d.kind === "image" || d.kind === "video" ? "picture" : "page") : null;
         const what = d.status === "stored" ? st("warn", "Not read", "The file is kept and listed for the agents, but nothing on the Spark could read it.")
-          : d.status === "visual" ? h("span", null, [pages, "read as pictures"].filter(Boolean).join(", "))
+          : d.status === "visual" ? h("span", null, [pages, d.kind === "video" ? "looked at" : "read as pictures"].filter(Boolean).join(", "))
           : h("span", null, [pages, isNum(d.chars) ? fint(d.chars) + " characters" : null, d.status === "partial" ? "partly read" : null, d.look_count ? plural(d.look_count, "page") + " as pictures" : null].filter(Boolean).join(", "));
         const notes = Array.isArray(d.notes) ? d.notes.slice(0, 2) : [];
         return h("span", { class: "stack" }, what, notes.map(function (n) { return h("span", { class: "xs muted" }, String(n)); }));
@@ -1307,7 +1310,7 @@
       const name = String(x.name), on = a && a.name === name;
       return h("li", { class: "clickable" + (on ? " on" : ""), onclick: function () { openArtifact(job.id, name); } }, icon("file", "muted"),
         h("span", { class: "grow" }, h("button", { type: "button", class: "rowbtn", id: "art-" + idOf(name), "data-rowbtn": "", "aria-pressed": on ? "true" : "false", onclick: function (ev) { ev.stopPropagation(); openArtifact(job.id, name); } }, name)),
-        h("span", { class: "list-end num" }, isNum(x.bytes) ? fbytes(x.bytes) : ""));
+        h("span", { class: "list-end num" }, isNum(x.bytes) ? fbytes(x.bytes) : ""), saveBtn(job.id, name, "art-dl-" + idOf(name)));
     })))));
     if (!a) return;
     const viewer = card(h("h2", { id: "artifact-title", tabindex: "-1", "data-tip": a.text !== undefined ? fint(a.text.length) + " characters, shown as plain text. Nothing in an artifact is rendered or executed." : null }, code(a.name)),
@@ -1319,6 +1322,7 @@
     out.push(viewer);
   }
   async function openArtifact(jobId, name) {
+    if (!SHOWN_AS_TEXT.test(name)) { const b = document.getElementById("art-dl-" + idOf(name)); if (b) b.click(); return; }      // a Word file is not text: it is downloaded
     const J = state.jobs;
     J.artifact = { job: jobId, name: name, loading: true };
     renderRunPanel(J.detail);

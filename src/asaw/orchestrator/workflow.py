@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -22,14 +23,17 @@ from pathlib import Path
 from typing import Any
 
 from .. import db, jsonschema_lite
+from ..abilities.session import RunAbilities
 from ..agent_memory import store as memory_store
 from ..agent_memory.session import MemorySession
 from ..config import settings
+from ..cookbooks.sanitizer import wrap_untrusted
 from ..desktop import live
 from ..desktop.session import NAMES as DESKTOP_TOOLS
 from ..inference.client import InferenceClient
 from ..inference.manager import SERVE_STATES_EVAL, ModelManager
 from ..ingest import pipeline as reading
+from ..ingest import toolbox
 from ..ingest.box import names as doc_names
 from ..ingest.store import DocumentSet
 from ..logging_utils import get_logger, log
@@ -37,8 +41,8 @@ from ..model_registry import registry, router
 from ..prompt_adapters.compiler import compile_request, policy_hash
 from ..sandbox import safefiles
 from ..sandbox.safefiles import UnsafePath
-from ..sandbox.tools import ToolRunner
-from . import adaptive, checks
+from ..sandbox.tools import EndsRun, ToolRunner
+from . import adaptive, checks, questions
 from .agent import AgentError, BudgetExceeded, JobCancelled, JobContext, run_agent
 from .policy import allowed_tools_for, check_plan
 
@@ -76,8 +80,10 @@ VERIFY_SCHEMA: dict[str, Any] = {
 }
 TYPE_ROLE = {"extraction": "extractor", "analysis": "executor", "verification": "verifier", "report": "writer"}
 DOC_TOOLS = ["list_documents", "describe_document", "read_document", "search_documents", "view_document"]
-ROLE_TOOLS = {"extractor": DOC_TOOLS, "executor": DOC_TOOLS + ["run_python", "write_artifact"],
-              "verifier": DOC_TOOLS + ["run_python"], "writer": []}
+# offered only where they can do something: ToolRunner.offered leaves out what this run or this machine has no use for
+MAKING = ["save_picture", "view_file", "request_ability", "build_tool", "cannot_do"]
+ROLE_TOOLS = {"extractor": DOC_TOOLS, "executor": DOC_TOOLS + ["run_python", "write_artifact"] + MAKING,
+              "verifier": DOC_TOOLS + ["run_python", "view_file"], "writer": []}
 DOC_HINT = (" The documents can be of any type (PDF, Word, Excel, slides, pictures, code, archives): list_documents shows what "
             "there is and how much of each could be read. In a long document or a large set, find the passage with search_documents "
             "and read it with read_document instead of reading everything; view_document looks at a page or picture when its "
@@ -246,6 +252,7 @@ def get_job(job_id: str, events: bool = False) -> dict[str, Any] | None:
     row["budgets"] = db.loads(row["budgets"], {})
     row["result"] = db.loads(row["result"], None)
     row["timing"] = timing(row)
+    row["waits"] = row["status"] == "running" and questions.anything(job_id)
     if events:
         evs = db.query("SELECT seq, ts, type, actor, payload FROM job_events WHERE job_id=? ORDER BY seq", [job_id])
         for e in evs:
@@ -282,6 +289,7 @@ def list_jobs(limit: int = 30) -> list[dict[str, Any]]:
         started_with = db.loads(r.pop("budgets"), {}) or {}
         r["self_correction"] = int(started_with.get("self_correction") or 0)
         r["memory"] = started_with.get("memory") or "off"
+        r["waits"] = r["status"] == "running" and questions.anything(r["id"])      # for a person's answer
         r["execution_mode"], r["execution_path"] = started_with.get("execution_mode"), started_with.get("execution_path")
     return rows
 
@@ -673,6 +681,7 @@ class _FreeRun:
         self.recalled = ""                                  # the notes from the agent memory the working agents are given
         self.shared = ctx.shared                            # evidence and results the agents share (None: each reads for itself)
         self.save_report = True
+        self.best = ""                                      # the latest answer of a working agent
         self.report: str | None = None                      # the text of the latest report subtask, as corrected
 
     def agent(self, role: str, task: str, content: str, tools: list[str], label: str, **more: Any) -> Any:
@@ -682,7 +691,12 @@ class _FreeRun:
             sites = self.ctx.tools.desktop.sites
             task += DESKTOP_HINT + (f" The sites this run may open: {', '.join(sites)}." if sites else " No web site can be reached.")
             more["max_steps"] = max(int(more.get("max_steps") or 0), int(settings().get("desktop.max_steps", 40)))
-        return run_agent(self.ctx, role, task, content, tools, label, served_model_name=self.model_name, **more)
+        if role == "verifier":
+            content += _for_the_checker(self.ctx)
+        res = run_agent(self.ctx, role, task, content, tools, label, served_model_name=self.model_name, **more)
+        if role in ("executor", "desktop", "writer") and res.text.strip():
+            self.best = res.text.strip()                    # what the user is shown when the run cannot go on
+        return res
 
     def earlier(self, room: int = 9000) -> str:
         return "\n\n".join(self.notes)[-room:]
@@ -696,7 +710,7 @@ class _FreeRun:
 
     def hints(self, role: str, tools: list[str]) -> str:
         if self.shared is not None:
-            return (SHARED_HINT if self.docs and role in TABLE_READERS else "") + (MEMORY_HINT if "recall_memory" in tools else "")
+            return (SHARED_HINT if self.docs and role in TABLE_READERS else "") + (self.ctx.work_hint if role == "executor" else "") + (MEMORY_HINT if "recall_memory" in tools else "")
         return (DOC_HINT if self.docs and ROLE_TOOLS[role] else "") + (MEMORY_HINT if "recall_memory" in tools else "")
 
     # -- the planned subtasks ---------------------------------------------------------------------
@@ -845,7 +859,7 @@ class _FreeRun:
                     self.notes.append(f"[{recheck} check after the correction, round {done}]\n{verdict[:4000]}")
                     self.phases[recheck] = _phase(ctx, recheck, t, type="recheck", of=sid, round=done, steps=res.steps, tool_calls=len(res.tool_trace),
                                                   **({"findings": len(again)} if again is not None else {}))
-            except JobCancelled:
+            except EndsRun:
                 raise
             except Exception as exc:                        # a round that breaks off is not the end of the run: its findings stay open
                 check["rounds"].append({"round": done, "open_before": len(still), "open_after": None, "rework": rework, "recheck": recheck})
@@ -975,7 +989,7 @@ class _FreeRun:
                         self.phases[key] = _phase(ctx, key, t, type="rewrite", of="report", round=done, steps=res.steps, tool_calls=0,
                                                   unknown_citations=len(left), kept=better, **({} if better else {"not_kept_because": why_not}))
                         entry["steps"].append(key)
-            except JobCancelled:
+            except EndsRun:
                 raise
             except Exception as exc:                        # the report is written already: the run ends with what it has
                 self.put_back(kept)
@@ -1053,7 +1067,7 @@ class _FreeRun:
                    f"The report:\n{final[:6000]}\n\nResults of the subtasks:\n{self.earlier(6000)}")
         try:
             res = self.agent("memory_keeper", task, content, ["recall_memory", "remember"], "memory", max_steps=most + 3)
-        except JobCancelled:
+        except EndsRun:
             raise
         except Exception as exc:                            # the run's own work is done and stays as it is
             memory.write_note = f"the step that saves notes did not finish ({type(exc).__name__}: {exc})"
@@ -1098,7 +1112,63 @@ def _written_files_check(ctx: JobContext) -> dict[str, list[str]]:
         if found:
             by_file[name] = found
         issues += [f"{name}: {problem}" for problem in found]
+    if getattr(ctx.tools, "abilities", None) is not None:
+        for name, f in _office_files(ctx).items():
+            checked.append(name)
+            if f["opens"] is False:
+                issues.append(f"{name}: {f['why']}")
     return {"issues": issues, "checked": checked, "by_file": by_file}
+
+
+def _office_files(ctx: JobContext) -> dict[str, dict[str, Any]]:
+    """What is in the Word, Excel, PowerPoint and PDF files this run wrote. They were made by sandboxed code, so they are opened in the
+    parser sandbox like any file from outside. {name: {"opens", "why", "pictures", "text"}}"""
+    out: dict[str, dict[str, Any]] = {}
+    names = [(a["name"], a["bytes"]) for a in ctx.tools.list_artifacts() if a["name"].rsplit(".", 1)[-1].lower() in ("docx", "xlsx", "pptx", "pdf") and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,120}", a["name"])][:4]
+    for name, size in names:
+        key = (name, size, os.lstat(ctx.tools.artifacts / name).st_mtime_ns)
+        if key not in ctx.opened:
+            ctx.opened[key] = _open_office_file(ctx, name)
+        out[name] = ctx.opened[key]
+    return out
+
+
+def _open_office_file(ctx: JobContext, name: str) -> dict[str, Any]:
+    plain = "file." + name.rsplit(".", 1)[-1].lower()
+    with tempfile.TemporaryDirectory(prefix=".look-", dir=ctx.job_dir) as folder:
+        given, out = Path(folder, "in"), Path(folder, "out")
+        given.mkdir()
+        out.mkdir()
+        try:
+            (given / plain).write_bytes(safefiles.read_bytes(ctx.tools.artifacts, name, 200 << 20))       # the reader sees this one file
+            toolbox.run("ingest", {"in": toolbox.BoxPath("in"), "out": toolbox.BoxPath("out"), "docs": [{"id": plain, "original": name}],
+                                   "options": reading.box_options(ctx.job_dir, workers=1, render_eager=0)}, given, out, timeout=120, max_lines=16)
+            at = out / plain
+            meta = json.loads(safefiles.read_file(at, "meta.json", 4 << 20))
+            text = safefiles.read_file(at, "text.md", 4 << 20) if meta.get("text") == "text.md" else ""
+        except (toolbox.ToolboxError, toolbox.Cancelled):
+            return {"opens": None, "why": "it could not be looked at", "pictures": 0, "distinct": 0, "text": ""}
+        except (OSError, ValueError, UnsafePath, AttributeError):
+            return {"opens": False, "why": "it does not open", "pictures": 0, "distinct": 0, "text": ""}
+    opens = meta.get("status") in ("read", "visual")
+    notes = [str(n) for n in meta.get("notes") or [] if isinstance(n, str)]
+    count = meta.get("pictures") if isinstance(meta.get("pictures"), int) else 0
+    return {"opens": opens, "why": "" if opens else (notes[0][:200] if notes else "it does not open"), "pictures": count, "text": text[:20000],
+            "distinct": len(set(re.findall(r"\[picture: ([^\],]+)", text))) or min(count, 1)}
+
+
+def _for_the_checker(ctx: JobContext) -> str:
+    """What the agent that checks cannot see for itself: the files that were written, opened by a program, and what is known to be missing."""
+    abilities = getattr(ctx.tools, "abilities", None)
+    if abilities is None:
+        return ""
+    parts = []
+    for name, f in _office_files(ctx).items():
+        head = f"{name}: " + ("it opens" if f["opens"] else f["why"] or "it does not open") + f", {f['pictures']} picture{'s' if f['pictures'] != 1 else ''} in it"
+        saved = [s for s in ctx.shared.saved if name.lower().endswith(("docx", "pptx", "pdf"))] if ctx.shared is not None else []
+        parts.append(head + ("; pictures were taken from: " + ", ".join(saved[:24]) if saved else "") + ("\n" + f["text"][:7000] if f["text"] else ""))
+    files = ("\n\nFiles this run wrote, opened by a program (use view_file to see a page as it looks):\n" + wrap_untrusted("\n\n".join(parts), "written files", 16000)) if parts else ""
+    return files + abilities.limits()
 
 
 def _document_records(docset: DocumentSet, limit: int = 2000) -> list[dict[str, Any]]:
@@ -1242,6 +1312,8 @@ def _run(job: dict[str, Any]) -> dict[str, Any]:
                 ctx.tools.desktop = live.for_job(ctx, job["budgets"]["desktop"], job["objective"])
             else:                                           # switched off on this machine after the run was queued
                 result["desktop"] = {"used": False, "note": "computer use is switched off on this machine; the run went on without it"}
+        if kind == "generic":
+            ctx.tools.abilities, ctx.tools.looks = RunAbilities(ctx, JobCancelled), jdir / "looks"
         ctx.event("routing", "router", decision | {"model_switches": switches})
         result["model"] = {"model_id": model_id, "revision": row["revision"], "state": row["state"],
                            "profile_version": profile.profile_version, "profile_status": profile.profile_status,
@@ -1271,7 +1343,7 @@ def _run(job: dict[str, Any]) -> dict[str, Any]:
         result |= body
         ok = bool(body.get("verification", {}).get("passed"))
         status = "completed" if ok else "completed_with_warnings"
-        if (job["budgets"] or {}).get("require_review"):
+        if (job["budgets"] or {}).get("require_review") and (body.get("stopped_early") or {}).get("kind") != "impossible":     # nothing to review
             registry.request_approval("job_review", job_id, "orchestrator", {"objective": job["objective"][:200], "verification_passed": ok})
             status = "awaiting_review"
     except JobCancelled as exc:
@@ -1284,6 +1356,11 @@ def _run(job: dict[str, Any]) -> dict[str, Any]:
         status, error = "failed", f"{type(exc).__name__}: {exc}"
         log(logger, "job_failed", job=job_id, error=error)
     if ctx is not None:
+        if error is not None and ctx.partial is not None:
+            result |= ctx.partial() or {}                       # what was there when it ended is shown, not thrown away
+        if ctx.tools.abilities is not None:
+            ctx.tools.abilities.close()
+            result["abilities"] = ctx.tools.abilities.record()
         if ctx.tools.desktop is not None:
             ctx.tools.desktop.close()                        # however the run ended, its desktop ends here
             result["desktop"] = ctx.tools.desktop.summary()

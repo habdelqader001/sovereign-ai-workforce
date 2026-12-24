@@ -48,7 +48,7 @@ case "$MODE" in
       case "$a" in --yes) YES=1 ;; --remove-images) RMI=1 ;; --remove-models) RMM=1 ;; esac
     done
     echo "A full removal would delete:"
-    echo "  - containers labelled asaw.managed / asaw.sandbox / asaw.ingest, any Docker network this project created,"
+    echo "  - containers labelled asaw.managed / asaw.sandbox / asaw.ingest / asaw.run, the sandbox images with added tools, any Docker network this project created,"
     echo "    and the Docker volumes asaw-engine-cache and asaw-engine-home (engine caches)"
     echo "  - $ROOT/.venv, $ROOT/var, $ROOT/logs  ($(du -sh .venv var logs 2>/dev/null | awk '{s=s" "$1} END{print s}'))"
     [ "$RMI" = "1" ] && echo "  - Docker images: $VLLM_IMAGE, python:3.12-slim"
@@ -61,6 +61,8 @@ case "$MODE" in
       exit 0
     fi
     scripts/stop.sh --all
+    docker ps -aq --filter label=asaw.run | xargs -r docker rm -f -v >/dev/null 2>&1 || true
+    docker images -q --filter label=asaw.abilities=true | sort -u | xargs -r docker rmi -f >/dev/null 2>&1 || true
     docker network ls -q --filter label=asaw.managed=true | xargs -r docker network rm >/dev/null 2>&1 || true
     docker volume rm asaw-engine-cache >/dev/null 2>&1 || true
     docker volume ls -q --filter label=asaw.managed=true | xargs -r docker volume rm >/dev/null 2>&1 || true

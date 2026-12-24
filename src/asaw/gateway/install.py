@@ -52,7 +52,8 @@ STEP_TEXT = {
                             "stay there; when the dashboard connects, the two API keys are also kept in {keys_place}.",
     "Folders, database and synthetic data": "Creates var/, logs/ and the app's database inside the folder, and the built-in example documents if they are missing.",
     "Sandbox image (small, official Docker library image)": "Pulls the Docker image python:3.12-slim from Docker Hub (about 50 MB) if the Spark does not have it yet. "
-                                                              "Agents' code and the document parsers run inside it.",
+                                                              "Agents' code and the document parsers run inside it. Then adds two tools to a copy of it: ffmpeg from Debian, to open videos, and "
+                                                              "python-docx, openpyxl, python-pptx and Pillow from pypi.org, to make Word, Excel and PowerPoint files (about 700 MB on the disk).",
     "Baseline inference artifacts": "Looks whether the baseline model and the inference image are on the Spark, and prints how to get them if not. "
                                     "Nothing is downloaded: that is about 37 GB and stays a separate decision.",
     "Registry": "Reads the baseline model's public documentation from the internet and records the model in the app's registry (not approved, not loaded).",

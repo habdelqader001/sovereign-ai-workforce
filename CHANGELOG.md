@@ -1,5 +1,10 @@
 # What changed
 
+## 1.3.0
+
+- Runs can use videos and make Word, Excel and PowerPoint files.
+- When a run lacks a tool, it asks whether to add it.
+
 ## 1.2.0
 
 - There is now a Windows app, with the same features as the Mac app.

@@ -68,7 +68,7 @@ It needs the Python of Apple's Command Line Tools: if macOS offers to install th
 ```bash
 cd ~/adaptive-sovereign-ai-workforce
 scripts/doctor.sh              # read-only host and deployment check
-scripts/bootstrap.sh           # venv, .env secrets, sandbox image, registry, "Disconnect VPN" on the Desktop (no large downloads)
+scripts/bootstrap.sh           # venv, .env secrets, sandbox image, video and document tools, registry, "Disconnect VPN" on the Desktop
 scripts/start.sh --model       # API + dashboard on 127.0.0.1:8700, then load the active model
 ```
 

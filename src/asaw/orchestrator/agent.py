@@ -19,14 +19,15 @@ from ..config import settings
 from ..inference.client import InferenceClient
 from ..logging_utils import get_logger, log, redact
 from ..prompt_adapters.compiler import assistant_message, compile_request, strip_reasoning, tool_result_message
-from ..sandbox.tools import TOOL_SPECS, ToolRunner
+from ..sandbox.tools import EndsRun, ToolRunner
 from ..schemas import ChatResult, ModelPromptProfile
 from .policy import allowed_tools_for, check_tool_call
 
 logger = get_logger("orchestrator.agent")
+LAST_WORD = 0.06                          # the share of the budgets an agent keeps for giving its answer
 
 
-class JobCancelled(Exception):
+class JobCancelled(EndsRun):
     pass
 
 
@@ -62,6 +63,10 @@ class JobContext:
     marks: tuple = (0, 0, 0, 0, 0.0)          # the counters when the last phase ended, for the cost of each phase
     waited: float = 0.0                       # seconds a person took to answer a question of this run: not the agents' time
     waited_mark: float = 0.0
+    signals: Any = None                       # what is known about the request (adaptive.Signals)
+    work_hint: str = ""                       # what the working agents are told about the files they are to make
+    partial: Any = None                       # gives the best result so far when the run ends in the middle (engine.Engine.salvage)
+    opened: dict[Any, Any] = field(default_factory=dict, repr=False)       # files the run wrote, as a program found them
     reserve: float = 0.0                      # the share of the budgets kept back for later steps while an optional step runs
 
     def __post_init__(self) -> None:
@@ -92,6 +97,10 @@ class JobContext:
         tokens = 1.0 - (self.tokens_in + self.tokens_out) / self.max_tokens if self.max_tokens > 0 else 1.0
         return max(0.0, min(1.0, seconds, tokens))
 
+    def spent(self) -> bool:
+        """So little is left that the next step should be the answer: one call, not another look."""
+        return self.room() <= LAST_WORD + min(max(self.reserve, 0.0), 0.95)
+
     def check(self) -> None:
         if self.cancelled():
             raise JobCancelled("cancelled by operator")
@@ -115,7 +124,7 @@ class JobContext:
             time.sleep(3)
             res = self.client.chat(req)
         retried_for_length = False
-        if res.status_code == 200 and res.finish_reason == "length" and not res.content.strip() and not res.tool_calls:
+        if res.status_code == 200 and res.finish_reason == "length" and not res.content.strip() and not res.tool_calls and self.room() > 0.12:
             # the output budget ran out during reasoning: charge the first attempt, then retry once with more room
             self.llm_calls += 1
             self.latency_s += res.latency_s
@@ -195,7 +204,7 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
     cfg = settings()
     max_steps = int(max_steps or cfg.get("budgets.max_steps_per_subtask", 8))
     permitted = allowed_tools_for(role)
-    offered = {n: TOOL_SPECS[n] for n in tool_names if n in TOOL_SPECS and n in permitted}
+    offered = ctx.tools.offered([n for n in tool_names if n in permitted])
     if not ctx.profile.tools_allowed():
         offered = {}
     convo: list[dict[str, Any]] = [*(resume or []), {"role": "user", "content": user_content}]
@@ -213,7 +222,7 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
                                thinking=think, seed=ctx.seed, served_model_name=served_model_name, max_tokens=max_tokens, effort=effort)
 
     at_once = direct and final_schema is not None
-    while result.steps < max_steps and not at_once:
+    while result.steps < max_steps and not at_once and not (result.steps and ctx.spent()):
         result.steps += 1
         res = ctx.chat(build(tools=True), role, f"{label}_step{result.steps}")
         if not res.tool_calls:
@@ -253,10 +262,11 @@ def run_agent(ctx: JobContext, role: str, task_instruction: str, user_content: s
             _drop_old_pictures(convo)
     else:
         if not at_once:
-            result.stopped = "step_limit"
-            convo.append({"role": "user", "content": "The step limit for this subtask is reached. Do not call any more tools. "
-                                                     "Give your final answer now from what you already have."})
-            res = ctx.chat(build(tools=False), role, f"{label}_forced_final")
+            tight = ctx.spent()
+            result.stopped = "budget" if tight else "step_limit"
+            convo.append({"role": "user", "content": ("The time or the tokens of this run are nearly used up. " if tight else "The step limit for this subtask is reached. ")
+                                                     + "Do not call any more tools. Give your final answer now from what you already have."})
+            res = ctx.chat(build(tools=False, think=False) if tight else build(tools=False), role, f"{label}_forced_final")
             result.text = res.content
             convo.append(assistant_message(ctx.profile, res))
 

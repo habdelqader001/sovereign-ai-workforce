@@ -116,8 +116,10 @@ def test_files_are_uploaded_in_parts_through_the_one_request_function():
     assert 'raw: size > part ? e.file.slice(0, part) : e.file' in runs and 'raw: e.file.slice(at, end)' in runs
     assert '"/parts?offset=" + at' in runs and "part = lim.part_bytes || Infinity" in runs
     assert "if (!lim.part_bytes) r.complete = true;" in runs                # an earlier server's answer to a whole file is final
-    for other_way in ("FormData", "XMLHttpRequest", "FileReader", "createObjectURL", "sendBeacon", "arrayBuffer("):
+    for other_way in ("FormData", "XMLHttpRequest", "FileReader", "sendBeacon", "arrayBuffer("):
         assert other_way not in js, other_way                              # a file is never read into the page's memory
+    # the one exception goes the other way: a file a run wrote, saved to this computer with the page's own sign-in
+    assert js.count("createObjectURL") == 1 and "createObjectURL" in (APP / "js" / "428-abilities.js").read_text(encoding="utf-8")
     # a part that fails is asked about and continued from what arrived; a refusal is not retried
     assert "(!err.status || err.status === 409 || err.status === 502 || err.status === 503 || err.status === 504) && tries <= 4" in runs and "seen.received" in runs
     # the run is created only after every file was taken; a refused, failed or abandoned upload is discarded

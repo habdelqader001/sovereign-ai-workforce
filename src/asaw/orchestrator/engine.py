@@ -25,7 +25,8 @@ from ..cookbooks.sanitizer import wrap_untrusted
 from ..ingest import pipeline as reading
 from . import adaptive, validation
 from . import workflow as wf
-from .agent import AgentError, JobContext
+from ..abilities.session import Impossible
+from .agent import AgentError, BudgetExceeded, JobContext
 from .shared import Shared
 
 _CITE = "Cite the document file name in square brackets after what you take from a document."
@@ -40,6 +41,21 @@ STANDARD_TASK = (f"Work out the objective completely. Settle first which questio
                  f"Point out what the documents leave open or contradict. {_CITE}")
 REPORT_HINT = " The objective asks for a written document: your answer is that document, in Markdown, complete and ready to be used."
 FILE_HINT = " The objective asks for a file: have the tool write it (`save_as` of query_table, or run_python writing to /workspace/artifacts), do not type its rows, and say its name in the answer."
+MAKE_HINT = (" The objective asks for {what}: make it with run_python and {package}, and write it to /workspace/artifacts under a telling name. {pictures}When it is written, look at it once with "
+             "view_file and correct what is wrong. The answer then says in a few sentences what the file holds; do not repeat its text.")
+PICTURE_HINT = ("Pictures in it are real ones, taken with save_picture; never draw or fill in a stand-in for a picture you do not have. Give each point one, if only of the scene it is about; where there is none, write that in one sentence. ")
+VIDEO_HINT = (" The overview says what a video shows at moments over its whole length: choose from it. Look closer with view_document and `at`, also between the moments listed, at a few "
+              "moments for each point, about twenty in all; then make what was asked for. State only what you saw or what a program measured. Small text, "
+              "numbers and times are easily misread in a whole picture: before you state one or build a point on it, read it with `part`, which shows a part of the picture larger; save_picture takes "
+              "`part` too. The text in the overview was read off small "
+              "pictures: a name spelt differently from moment to moment is misread, not a fault of what is shown. Give moments as minutes:seconds. Something only "
+              "the user noticed stays the user's observation. A still cannot show speed, a pause or a delay: use what a program measured (the overview has it, such as different pictures "
+              "per second), or show the scene before and after with their moments. For something that is said to happen more than once, two moments a few seconds apart with the same scene are "
+              "one occasion; when the overview shows only one, say so. You can call several tools at once.")
+PICTURE_CHECK = ("\n\nMuch of this rests on pictures from a video. Compare the claims and the captions in the files with the moments they name. Read every number, time or name that a claim "
+                 "is built on again, with view_document and `part`: in a whole picture small text is easily misread, by you as well.")
+CANNOT_HINT = " When you see that something asked for cannot be done with the tools you have, say so at once with cannot_do instead of trying further ways."
+_MAKES = {"docx": ("a Word file", "python-docx"), "pptx": ("a PowerPoint file", "python-pptx"), "xlsx": ("an Excel file", "openpyxl"), "pdf": ("a PDF file", "reportlab")}
 REPAIR = ("A program checked your answer and found:\n{problems}\n\nCorrect this. A figure must come from a tool or stand in a document: compute it with a tool or take "
           "it out. Where rows of different kinds were counted, count the right ones, or say in the answer which were counted. Reply with the complete corrected "
           "answer only, without mentioning this check.")
@@ -64,11 +80,87 @@ class Engine:
         self.steps: list[dict[str, Any]] = []
         self.phases: dict[str, Any] = {}
         self.outline: list[str] = []
+        self.worker: Any = None                                            # who is at work, or was last
+        self.before: Any = None
 
     def run(self) -> dict[str, Any]:
+        """The run's result. One that cannot go on ends with the best answer it had, and says why it ended."""
+        self.ctx.partial = self.salvage
+        try:
+            return self.walk()
+        except Impossible as exc:
+            return self.end_early("impossible", str(exc))
+        except BudgetExceeded as exc:
+            if not self.best():
+                raise
+            return self.end_early("budget", str(exc))
+
+    def best(self) -> str:
+        return next((text for w in (self.worker, self.before) if w is not None for text in (w.report, w.best) if text), "")
+
+    def salvage(self) -> dict[str, Any] | None:
+        """For a run that was cancelled or broke: what there is, without another step."""
+        text = self.best()
+        return {"answer": text, "phases": self.phases, "stopped_early": {"kind": "stopped", "why": "The run ended before its answer was checked."}} if text else None
+
+    def end_early(self, kind: str, why: str) -> dict[str, Any]:
+        ctx, worker = self.ctx, self.worker or Light(self, None)
+        text = f"This could not be done: {why}" if kind == "impossible" else self.best()
+        ctx.event("execution", "engine", {"action": "ended_early", "kind": kind, "why": why[:400]})
+        program = program_checks(worker, text, "end") if kind == "budget" else {"passed": False, "checked": False, "checks": [], "problems": [], "figures_checked": 0, "calculated": False, "not_covered": ""}
+        cites, written = worker.judge(text)[1:3] if kind == "budget" else ({"unknown": [], "documents": []}, wf._written_files_check(ctx))
+        note = "The run's time or tokens were used up before the answer was finished and checked." if kind == "budget" else "There was nothing to check."
+        body = {"plan": {"source": f"the {self.choice.path} path", "subtasks": self.steps}, "phases": self.phases, "answer": text, "security": {"policy_denials": ctx.denials},
+                "stopped_early": {"kind": kind, "why": why},
+                "verification": {"passed": False, "unknown_citations": cites["unknown"], "citations": cites["documents"], "artifact_issues": written["issues"], "artifacts_checked": written["checked"],
+                                 "note": note, "program": program, "independent": {"performed": False, "why": note}},
+                "execution": self.choice.record() | {"outline": self.outline}}
+        return body
+
+    def prepare_files(self, s: adaptive.Signals) -> None:
+        """What the objective asks to have made, settled before any work starts: is the tool there, and what the agents are told."""
+        ctx = self.ctx
+        abilities = ctx.tools.abilities
+        if abilities is None:
+            return
+        makes = [f for f in s.wants_files if f in _MAKES]
+        hint = CANNOT_HINT
+        for f in makes:
+            what, package = _MAKES[f]
+            if abilities.need("pdf" if f == "pdf" else "documents", f"You asked for {what}."):
+                hint += MAKE_HINT.format(what=what, package=package, pictures=PICTURE_HINT if s.wants_pictures else "")
+            else:
+                hint += f" {what[0].upper() + what[1:]} was asked for and cannot be made in this run: give the content in the answer, and say so."
+                s.wants_files.remove(f)
+                s.wants_report = True
+        s.wants_pictures = s.wants_pictures and bool(set(s.wants_files) & {"docx", "pptx", "pdf"})
+        if s.videos and set(s.wants_files) & set(_MAKES):               # many looks, a file and a second agent's check of both
+            ctx.max_tokens = max(ctx.max_tokens, int(settings().get("budgets.video_token_budget", 1000000)))
+        if abilities.missing:
+            hint += (" Settled for this run, and known to the user: " + "; ".join(f"it cannot {m['what']} ({m['why']})" for m in abilities.missing[:6])
+                     + ". Do not look for another way. Do what can be done from the rest, and say in one or two sentences what is missing because of it.")
+        ctx.work_hint = hint + (VIDEO_HINT if s.videos else "")
+
+    def go_deeper(self, open_points: str) -> bool:
+        """Is the next path worth taking? It costs at least what this one did, and it has the same tools."""
+        choice, ctx = self.choice, self.ctx
+        if not open_points or not choice.may_escalate:
+            return False
+        deeper = adaptive.PATHS[adaptive.PATHS.index(choice.path) + 1].capitalize()
+        if ctx.tools.abilities is not None and ctx.tools.abilities.missing:
+            choice.stayed = f"{deeper} has the same tools, so it could not add what is missing."
+        elif ctx.room() < 0.5:
+            choice.stayed = f"What was left of the run's time and tokens would not have been enough for {deeper}."
+        if choice.stayed:
+            ctx.event("execution", "engine", {"action": "stayed", "path": choice.path, "why": choice.stayed})
+        return not choice.stayed
+
+    def walk(self) -> dict[str, Any]:
         ctx, job = self.ctx, self.job
         signals = adaptive.read(job["objective"], ctx.tools.docs)
         signals.desktop = ctx.tools.desktop is not None
+        self.prepare_files(signals)
+        ctx.signals = signals
         self.choice = choice = adaptive.choose(self.budgets.get("execution_mode") or "auto", signals, self.rounds)
         ctx.event("execution", "engine", {"action": "chosen", **choice.record()})
         self.remember(choice.path)
@@ -81,9 +173,10 @@ class Engine:
             if choice.path == "deep":
                 body = self.deep(before)
                 break
-            light = Light(self, before)
+            self.before, self.worker = before, Light(self, before)
+            light = self.worker
             body, open_points = light.fast() if choice.path == "fast" else light.standard()
-            if not open_points or not choice.may_escalate or ctx.room() < 0.3:
+            if not self.go_deeper(open_points):
                 break
             choice.escalate(open_points)
             ctx.event("execution", "engine", {"action": "escalated", **choice.escalations[-1]})
@@ -125,6 +218,7 @@ class Engine:
         job = self.job | {"budgets": self.budgets | {"self_correction": rounds}}
         free = wf._FreeRun(ctx, job, plan, self.model_name)
         free.phases = self.phases
+        self.before, self.worker = before, free
         if shown:
             free.notes.append("[documents]\nEvery document is shown in full in the overview, so no agent extracted them beforehand. Take the facts from there."
                               " Planned for that step: " + "; ".join(s["description"] for s in extracts)[:800])
@@ -157,12 +251,12 @@ class Light(wf._FreeRun):
 
     def task(self, text: str) -> str:
         s = self.signals
-        return (text + (REPORT_HINT if s.wants_report else "") + (FILE_HINT if [f for f in s.wants_files if f != "md"] else "")
+        return (text + (REPORT_HINT if s.wants_report else "") + (FILE_HINT if [f for f in s.wants_files if f in ("csv", "json")] or ("xlsx" in s.wants_files and self.ctx.tools.abilities is None) else "") + self.ctx.work_hint
                 + (HAND_OVER if self.choice.path == "fast" and self.choice.may_escalate else "") + (wf.MEMORY_HINT if self.memory is not None else ""))
 
     def work(self, task: str, content: str, label: str, think: tuple[bool, str | None], steps: int) -> Any:
         res = self.agent("executor", task, content, wf._tools_for("executor", self.memory, self.ctx.shared), label, max_steps=steps, thinking=think[0], effort=think[1], resume=self.convo)
-        self.convo, self.answer = res.convo, res.text.strip()
+        self.convo, self.answer = res.convo, res.text.strip() or self.answer
         return res
 
     def begin(self) -> str:
@@ -174,6 +268,8 @@ class Light(wf._FreeRun):
         return (self.ctx.shared.evidence + "\n\n" if self.ctx.shared.evidence else "") + f"Objective: {self.job['objective']}" + (f"\n\n{self.recalled}" if self.recalled else "")
 
     def uncalled(self) -> str:
+        if self.ctx.room() < 0.15:
+            return "Left out: too little of the run's time and tokens was left for it."
         if self.ctx.tools.desktop is not None and self.ctx.tools.desktop.steps and not self.program["checked"]:
             return "Not called for at this risk. The answer was read on the desktop's screen: its steps and pictures show where."
         return ("Not called for: the risk is low, and a program could check what the answer rests on." if self.program["checked"]
@@ -208,7 +304,7 @@ class Light(wf._FreeRun):
         think = adaptive.thinking("standard", s, failed=self.before is not None)
         sid, t = self.engine.step("analysis", "Work out the answer with tools; a program checks it."), time.monotonic()
         task = self.task(STANDARD_TASK)
-        res = self.work(task, content, f"{sid}_analysis", think, int(settings().get("execution.standard_steps", 12)))
+        res = self.work(task, content, f"{sid}_analysis", think, int(settings().get("execution.standard_steps", 12)) + (10 if s.videos or set(s.wants_files) & set(_MAKES) else 0))
         self.settle(sid, task, think)
         self.phases[sid] = wf._phase(ctx, sid, t, type="analysis", steps=res.steps, tool_calls=len(res.tool_trace), thinking=think[0])
         why = self.second_look()
@@ -234,7 +330,14 @@ class Light(wf._FreeRun):
         self.phases["plan"] = wf._phase(self.ctx, "plan", t, type="plan", questions=len(self.engine.outline))
 
     def second_look(self) -> str | None:
-        """Why a second agent has to check this answer, or None when nothing calls for it."""
+        """Why a second agent has to check this answer. None when nothing calls for it, or when too little is left: then the answer counts as not checked."""
+        why = self.called_for()
+        if why is not None and self.ctx.room() < 0.15:
+            self.review["left_out"] = True
+            return None
+        return why
+
+    def called_for(self) -> str | None:
         s = self.signals
         if self.engine.rounds:
             return "Correction rounds were asked for."
@@ -267,7 +370,7 @@ class Light(wf._FreeRun):
         self.sc = sc = wf._Correction(ctx, rounds)
         sid, t = self.engine.step("verification", "A second agent checks the answer independently."), time.monotonic()
         tools = wf._tools_for("verifier", self.memory, ctx.shared)
-        content = f"{ctx.shared.evidence}\n\nObjective: {self.job['objective']}\n\nThe answer to check:\n{self.answer[:16000]}{self.on_the_desktop()}"
+        content = f"{ctx.shared.evidence}\n\nObjective: {self.job['objective']}\n\nThe answer to check:\n{self.answer[:16000]}{self.on_the_desktop()}{PICTURE_CHECK if self.signals.videos else ''}"
         # a record of steps is compared, not worked out: with no documents to open there is nothing to look up and little to think about
         plain = bool(self.on_the_desktop()) and not self.docs
         res = self.agent("verifier", CHECK_TASK, content, [] if plain else tools, f"{sid}_verification", final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL, direct=plain,
@@ -291,18 +394,31 @@ class Light(wf._FreeRun):
             rework, recheck = f"{sid}r{done}", f"{sid}c{done}"
             if ctx.tools.desktop is not None:
                 ctx.tools.desktop.correct()
-            with sc.charged():
-                t = time.monotonic()
-                fixed = self.work(task, "A second agent checked your answer and found:\n" + listing + "\n\nGo through these points one by one with the tools. Correct what is wrong; where the finding "
-                                  "is mistaken, keep what you had. Reply with the complete answer only, as if it were the first, without mentioning this check." + (" Look first at what is really there now. Do not send or save anything a second time unless what was saved is wrong." if ctx.tools.desktop is not None else ""), f"{rework}_rework", (True, "medium"), 8)
-                self.settle(sid, task, (True, "low"), f"{rework}_repair")
-                self.phases[rework] = wf._phase(ctx, rework, t, type="rework", of=sid, round=done, steps=fixed.steps, tool_calls=len(fixed.tool_trace))
-                t = time.monotonic()
-                res = self.agent("verifier", CHECK_TASK, f"The answer was corrected. Check the points you found again, and anything the correction changed. A point is resolved when the new answer agrees with "
-                                 f"the documents, or when your finding was mistaken.\n\nThe corrected answer:\n{self.answer[:16000]}{self.on_the_desktop()}", tools, f"{recheck}_recheck", resume=res.convo,
-                                 final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL)
-                again = wf._findings(res)
-                self.phases[recheck] = wf._phase(ctx, recheck, t, type="recheck", of=sid, round=done, steps=res.steps, tool_calls=len(res.tool_trace), **({"findings": len(again)} if again is not None else {}))
+            kept, files, corrected = (self.answer, self.program), ctx.tools.files_now(), False
+            try:
+                with sc.charged():
+                    t = time.monotonic()
+                    fixed = self.work(task, "A second agent checked your answer and found:\n" + listing + "\n\nGo through these points one by one with the tools. Correct what is wrong; where the finding "
+                                      "is mistaken, keep what you had. Reply with the complete answer only, as if it were the first, without mentioning this check." + (" Look first at what is really there now. Do not send or save anything a second time unless what was saved is wrong." if ctx.tools.desktop is not None else ""), f"{rework}_rework", (True, "medium"), 8)
+                    self.settle(sid, task, (True, "low"), f"{rework}_repair")
+                    self.phases[rework] = wf._phase(ctx, rework, t, type="rework", of=sid, round=done, steps=fixed.steps, tool_calls=len(fixed.tool_trace))
+                    corrected = not self.program["problems"] and ctx.tools.files_now() != files
+                    t = time.monotonic()
+                    res = self.agent("verifier", CHECK_TASK, f"The answer was corrected. Check the points you found again, and anything the correction changed. A point is resolved when the new answer agrees with "
+                                     f"the documents, or when your finding was mistaken.\n\nThe corrected answer:\n{self.answer[:16000]}{self.on_the_desktop()}", tools, f"{recheck}_recheck", resume=res.convo,
+                                     final_schema=wf.REVIEW_SCHEMA, final_instruction=wf.REVIEW_FINAL)
+                    again = wf._findings(res)
+                    self.phases[recheck] = wf._phase(ctx, recheck, t, type="recheck", of=sid, round=done, steps=res.steps, tool_calls=len(res.tool_trace), **({"findings": len(again)} if again is not None else {}))
+            except BudgetExceeded as exc:                   # the correction was not finished: the answer that was checked stands, with its files
+                if corrected:                               # it was, and a file with it: answer and file stay together; only the second look is missing
+                    entry["rounds"].append({"round": done, "open_before": len(still), "open_after": None, "rework": rework, "recheck": recheck})
+                    entry["stopped"] = f"the points were corrected, but there was not enough left to check them again ({exc})"
+                    break
+                self.answer, self.program = kept
+                ctx.tools.put_back(files)
+                entry["rounds"].append({"round": done, "open_before": len(still), "open_after": None, "rework": rework, "recheck": recheck})
+                entry["stopped"] = f"round {done} did not finish ({exc}); what was found before it counts as open"
+                break
             entry["rounds"].append({"round": done, "open_before": len(still), "open_after": None if again is None else len(again), "rework": rework, "recheck": recheck})
             if again is None:
                 unreadable = True
@@ -332,7 +448,7 @@ class Light(wf._FreeRun):
         body = self.body()
         _, cites, written, file_issues = self.judge(self.answer)
         review, program = self.review, self.program
-        passed = program["passed"] and not file_issues and not review.get("open") and not review.get("unreadable")
+        passed = program["passed"] and not file_issues and not review.get("open") and not review.get("unreadable") and not review.get("left_out")
         body["verification"] = {"passed": passed, "unknown_citations": cites["unknown"], "citations": cites["documents"], "artifact_issues": file_issues,
                                 "artifacts_checked": written["checked"], "note": program["not_covered"], "program": program, "independent": review}
         if self.sc is not None:
@@ -346,6 +462,18 @@ class Light(wf._FreeRun):
         return body
 
 
+def picture_problems(ctx: JobContext) -> list[str]:
+    """Pictures were asked for: are there any in the files, and do they come from the documents?"""
+    if ctx.tools.abilities is None:
+        return []
+    found = {n: f for n, f in wf._office_files(ctx).items() if n.lower().endswith((".docx", ".pptx")) and f["opens"]}
+    known = any("picture" in m["what"].lower() or "screenshot" in m["what"].lower() or m.get("ability") == "video" for m in ctx.tools.abilities.missing)
+    out = [f"{n} has no picture in it, and pictures were asked for" for n, f in found.items() if not f["pictures"] and not known]
+    if ctx.shared is not None and not ctx.shared.saved and any(ctx.tools.docs.entry(i).get("kind") == "video" for i in ctx.tools.docs.ids()):
+        out += [f"the pictures in {n} were not taken from the documents (save_picture was never used); a stand-in is worse than no picture" for n, f in found.items() if f["pictures"]]
+    return out
+
+
 def program_checks(free: Any, text: str, stage: str) -> dict[str, Any]:
     """validation.validate for a run in progress, recorded as an event."""
     ctx = free.ctx
@@ -353,11 +481,12 @@ def program_checks(free: Any, text: str, stage: str) -> dict[str, Any]:
     if not hasattr(shared, "texts"):
         shared.texts = list(wf._docs(ctx.data_dir).values())
     written = wf._written_files_check(ctx)
+    signals = getattr(free, "signals", None) or ctx.signals or adaptive.read(free.job["objective"], None)
+    issues = written["issues"] + (picture_problems(ctx) if signals.wants_pictures else [])
     files = [a["name"] for a in ctx.tools.list_artifacts()]
-    signals = getattr(free, "signals", None) or adaptive.read(free.job["objective"], None)
     given = [getattr(free, "recalled", "") or ""]
     out = validation.validate(text, cites=free.cited(text), documents=free.docs, shared=shared, doc_texts=shared.texts, objective=free.job["objective"],
-                              file_issues=written["issues"], files=files, wanted=[f for f in signals.wants_files if f != "md"], extra=given)
+                              file_issues=issues, files=files, wanted=[f for f in signals.wants_files if f != "md"], extra=given)
     ctx.event("verification", "program_checks", {"stage": stage, "passed": out["passed"], "issues": out["problems"],
                                                  "checks": [{k: c[k] for k in ("name", "passed", "detail")} for c in out["checks"]]})
     return out

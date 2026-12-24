@@ -262,12 +262,13 @@
   function outcomeTabs(job) {
     const r = job.result || {}, v = r.verification && typeof r.verification === "object" ? r.verification : null, files = runFiles(job), docs = runDocs(job), cited = runCited(job), text = runAnswer(job);
     const toTab = function (id) { insp.tab = id; openStageInspector(job, deriveRun(job), "outcome", ui.ws && state.view === "workspace" ? "ws" : null, id, true); };
-    const cite = { names: runNames(job), open: function (n) { if (files.some(function (f) { return f.name === n; })) { showResultFile(job, n); toTab("files"); } else toTab("sources"); } };
+    const cite = { names: runNames(job), open: function (n) { if (files.some(function (f) { return f.name === n; })) { if (SHOWN_AS_TEXT.test(n)) showResultFile(job, n); else resultFile = job.id + "|" + n; toTab("files"); } else toTab("sources"); } };
     const report = !text && files.find(function (f) { return f.name === "report.md"; });      // a run from before answers were kept beside the files
     const tabs = [{ id: "answer", label: "Answer", render: function (out) {
       if (job.error) out.push(callout(job.status === "cancelled" ? "info" : "bad", h("p", null, String(job.error))));
       if (job.status === "awaiting_review") out.push(callout("warn", h("p", null, h("strong", null, "Waiting for an approver. "), "It counts as completed only once the review is decided.")));
       if (jobActive(job)) { out.push(muted("The result is written when the run finishes.")); return; }
+      abilityNotes(job).forEach(function (n) { out.push(n); });
       if (job.objective) out.push(h("p", { class: "result-ask" }, String(job.objective)));
       if (text) out.push(richText(text, cite)); else if (report) out.push(resultFileView(job, "report.md")); else if (!job.error) out.push(muted(files.length ? "This run left files and no written answer." : "This run left no answer."));
       const marks = checkMarks(job);
@@ -292,10 +293,10 @@
       const open = files.find(function (f) { return job.id + "|" + f.name === resultFile; }) || (files.length === 1 ? files[0] : null);
       out.push(h("ul", { class: "plain result-list" }, files.map(function (f) {
         const on = !!open && open.name === f.name;
-        return h("li", { class: on ? "on" : null }, icon("file", "muted"), h("button", { type: "button", class: "rowbtn grow", id: "rf-" + idOf(f.name), "aria-pressed": on ? "true" : "false", onclick: function () { showResultFile(job, f.name); inspectorRender(); } }, String(f.name)),
-          h("span", { class: "xs muted num" }, isNum(f.bytes) ? fbytes(f.bytes) : ""));
+        return h("li", { class: on ? "on" : null }, icon("file", "muted"), h("button", { type: "button", class: "rowbtn grow", id: "rf-" + idOf(f.name), "aria-pressed": on ? "true" : "false", onclick: function () { if (SHOWN_AS_TEXT.test(f.name)) showResultFile(job, f.name); else resultFile = job.id + "|" + f.name; inspectorRender(); } }, String(f.name)),
+          h("span", { class: "xs muted num" }, isNum(f.bytes) ? fbytes(f.bytes) : ""), saveBtn(job.id, String(f.name), "rf-dl-" + idOf(f.name)));
       })));
-      if (open) {
+      if (open && SHOWN_AS_TEXT.test(open.name)) {
         const have = resultFiles.get(job.id + "|" + open.name);
         out.push(section(open.name, have && have.text ? copyBtn(function () { return have.text; }, "File text") : null, resultFileView(job, open.name)));
       }
@@ -307,9 +308,9 @@
         x ? ["Execution", execLabel(x.path) + (x.requested === "auto" ? ", chosen by Auto" : "")] : null,
         x && Array.isArray(x.why) && x.why.length ? ["Why", x.why.join(" ")] : null,
         ["Duration", isNum(t.active_s) ? duration(t.active_s) : job.started_at ? between(job.started_at, job.finished_at || null) : null],
-        t.approval ? ["Waiting for approval", duration(t.approval.waiting_s)] : null,
+        t.approval ? ["Waiting for approval", duration(t.approval.waiting_s)] : null].concat(abilityFacts(job), [
         mt ? ["Work", plural(mt.llm_calls || 0, "model call") + ", " + plural(mt.tool_calls || 0, "tool call") + ", " + (fk((mt.prompt_tokens || 0) + (mt.completion_tokens || 0)) || "0") + " tokens"] : null,
-        ["Run", h("span", { class: "copyrow" }, h("span", { class: "grow mono xs" }, job.id), copyBtn(job.id, "Run ID"))]]));
+        ["Run", h("span", { class: "copyrow" }, h("span", { class: "grow mono xs" }, job.id), copyBtn(job.id, "Run ID"))]])));
     } });
     return tabs;
   }
@@ -325,6 +326,7 @@
     (Array.isArray(x.escalations) ? x.escalations : []).forEach(function (s) {
       put(c.body, h("p", { class: "small exec-up" }, icon("arrow-up", "sm"), h("strong", null, execLabel(s.from) + " → " + execLabel(s.to)), " ", String(s.why)));
     });
+    if (x.stayed) put(c.body, h("p", { class: "small muted" }, "Stayed on " + execLabel(x.path) + ". " + String(x.stayed)));
     if (x.suggestion) put(c.body, h("p", { class: "small muted" }, String(x.suggestion)));
     put(c.body, h("div", { class: "stats" },
       stat("Agents working", isNum(t.active_s) ? duration(t.active_s) : null, { tip: "From start to end of the run, without the time in the queue or with a reviewer." }),
